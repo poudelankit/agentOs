@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Clock, GitBranch } from "lucide-react";
+import { ArrowLeft, Clock, GitBranch, XCircle } from "lucide-react";
 import { runs } from "@/lib/api";
 import { cn, statusColor, formatDate, formatRelativeTime } from "@/lib/utils";
 import { RunConsole } from "@/components/runs/RunConsole";
@@ -35,7 +35,7 @@ export default function RunDetailPage() {
     );
   }
 
-  const isTerminal = ["completed", "failed", "cancelled", "archived"].includes(run.status);
+  const isTerminal = ["completed", "failed", "cancelled", "archived", "interrupted"].includes(run.status);
 
   return (
     <div className="bg-gray-50 min-h-full">
@@ -52,8 +52,14 @@ export default function RunDetailPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-bold line-clamp-1">{run.user_request}</h1>
               <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(run.status))}>
-                {run.status}
+                {run.status.replace(/_/g, " ")}
               </span>
+              {(run.status === "failed" || run.status === "interrupted") && (
+                <span className="flex items-center gap-1 text-xs text-red-600 font-medium">
+                  <XCircle className="h-3.5 w-3.5" />
+                  Run stopped
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-4 text-xs text-gray-400 mt-1">
               <span className="flex items-center gap-1">

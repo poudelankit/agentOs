@@ -163,9 +163,25 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
     });
   }, []);
 
+  // Statuses where the run is actively executing (can be paused or cancelled)
+  const ACTIVE_STATUSES = [
+    "created", "planning", "plan_review", "task_assignment",
+    "agent_execution", "review", "decision_pending", "approved", "memory_commit",
+  ];
+  const PAUSABLE_STATUSES = ["planning", "agent_execution", "review"];
+
   const isTerminal = run?.status
-    ? ["completed", "failed", "cancelled", "archived"].includes(run.status)
+    ? ["completed", "failed", "cancelled", "archived", "interrupted"].includes(run.status)
     : false;
+
+  const isActive = run?.status ? ACTIVE_STATUSES.includes(run.status) : false;
+  const isPausable = run?.status ? PAUSABLE_STATUSES.includes(run.status) : false;
+  const isPaused = run?.status === "paused_by_human";
+  const isFailed = run?.status === "failed" || run?.status === "interrupted";
+  const hasCancelableStatus = isActive || isPaused;
+
+  // Check if any task has failed while run is still active
+  const hasFailedTasks = tasks?.some((t) => t.status === "failed" || t.status === "rejected");
 
   return (
     <div className="bg-white border rounded-2xl shadow-lg overflow-hidden">
@@ -178,13 +194,13 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
             <div className="flex items-center gap-2 mt-0.5">
               {run?.status && (
                 <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium", statusColor(run.status))}>
-                  {run.status}
+                  {run.status.replace(/_/g, " ")}
                 </span>
               )}
               {run?.current_phase && (
                 <span className="text-xs text-gray-400">Phase: {run.current_phase}</span>
               )}
-              {isStreaming && !isTerminal && (
+              {isStreaming && isActive && (
                 <span className="flex items-center gap-1 text-xs text-green-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
                   Live
@@ -195,54 +211,109 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Run controls */}
-          {!isTerminal && run?.status === "running" && (
+          {/* Pause / Resume */}
+          {isPausable && (
             <button
               onClick={() => pauseRun.mutate()}
               disabled={pauseRun.isPending}
-              className="p-1.5 rounded hover:bg-white/10 text-gray-300 hover:text-white transition"
-              title="Pause"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded text-sm hover:bg-white/10 text-gray-300 hover:text-white transition"
+              title="Pause run"
             >
-              <Pause className="h-4 w-4" />
+              <Pause className="h-3.5 w-3.5" />
+              <span className="text-xs">Pause</span>
             </button>
           )}
-          {!isTerminal && run?.status === "paused_by_human" && (
+          {isPaused && (
             <button
               onClick={() => resumeRun.mutate()}
               disabled={resumeRun.isPending}
-              className="p-1.5 rounded hover:bg-white/10 text-gray-300 hover:text-white transition"
-              title="Resume"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded text-sm hover:bg-white/10 text-green-400 hover:text-green-300 transition"
+              title="Resume run"
             >
-              <Play className="h-4 w-4" />
+              <Play className="h-3.5 w-3.5" />
+              <span className="text-xs">Resume</span>
             </button>
           )}
-          {!isTerminal && (
-            <>
-              <button
-                onClick={() => setShowInterrupt(!showInterrupt)}
-                className="p-1.5 rounded hover:bg-white/10 text-amber-400 hover:text-amber-300 transition"
-                title="Interrupt"
-              >
-                <Zap className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => cancelRun.mutate()}
-                disabled={cancelRun.isPending}
-                className="p-1.5 rounded hover:bg-white/10 text-red-400 hover:text-red-300 transition"
-                title="Cancel"
-              >
-                <Square className="h-4 w-4" />
-              </button>
-            </>
+
+          {/* Interrupt */}
+          {(isActive || isPaused) && (
+            <button
+              onClick={() => setShowInterrupt(!showInterrupt)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded text-sm hover:bg-white/10 text-amber-400 hover:text-amber-300 transition"
+              title="Send interrupt message"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              <span className="text-xs">Interrupt</span>
+            </button>
           )}
+
+          {/* Stop — prominent red button, always visible when run is active/paused */}
+          {hasCancelableStatus && (
+            <button
+              onClick={() => cancelRun.mutate()}
+              disabled={cancelRun.isPending}
+              className="flex items-center gap-1 px-3 py-1.5 rounded bg-red-600 hover:bg-red-700 text-white text-sm font-medium disabled:opacity-50 transition"
+              title="Stop and cancel this run"
+            >
+              <Square className="h-3.5 w-3.5" />
+              <span className="text-xs">{cancelRun.isPending ? "Stopping…" : "Stop"}</span>
+            </button>
+          )}
+
           <button
             onClick={onClose}
             className="p-1.5 rounded hover:bg-white/10 text-gray-400 hover:text-white transition"
+            title="Close console"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       </div>
+
+      {/* ── Failure banner — shown when run has failed/interrupted ── */}
+      {isFailed && (
+        <div className="bg-red-950 border-b border-red-800 px-5 py-3 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <XCircle className="h-4 w-4 text-red-400 mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-red-300">
+                Run {run?.status === "interrupted" ? "interrupted" : "failed"}
+              </p>
+              <p className="text-xs text-red-400 mt-0.5">
+                The run stopped. Review the events above to see what went wrong.
+                You can start a new run from the project page.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="shrink-0 px-3 py-1 rounded border border-red-700 text-red-300 text-xs hover:bg-red-900 transition"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* ── Warning banner — task failed but run is still active ── */}
+      {isActive && hasFailedTasks && (
+        <div className="bg-orange-950 border-b border-orange-800 px-5 py-3 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-orange-400 mt-0.5 shrink-0" />
+            <p className="text-sm text-orange-300">
+              One or more tasks failed. The run is still active.
+              You can stop it now or let it continue.
+            </p>
+          </div>
+          <button
+            onClick={() => cancelRun.mutate()}
+            disabled={cancelRun.isPending}
+            className="shrink-0 flex items-center gap-1 px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-medium disabled:opacity-50 transition"
+          >
+            <Square className="h-3 w-3" />
+            Stop now
+          </button>
+        </div>
+      )}
 
       {/* Interrupt input */}
       {showInterrupt && (
