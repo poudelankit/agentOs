@@ -40,6 +40,18 @@ class ModelCreateRequest(BaseModel):
     cost_profile: dict = {}
 
 
+class DiscoveredModel(BaseModel):
+    """Model info returned by the provider's own API."""
+    model_name: str
+    display_name: str | None = None
+    context_window: int | None = None
+
+
+class BulkImportRequest(BaseModel):
+    """Import a batch of discovered models in one shot."""
+    models: list[DiscoveredModel]
+
+
 class ModelResponse(BaseModel):
     id: uuid.UUID
     provider_id: uuid.UUID
@@ -170,6 +182,72 @@ async def list_models(
 ):
     result = await db.execute(select(Model).where(Model.provider_id == provider_id))
     return list(result.scalars().all())
+
+
+@router.get("/{provider_id}/discover", response_model=list[DiscoveredModel])
+async def discover_models(
+    provider_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Ask the provider's API what models are available.
+    Returns a list of discovered models (not yet persisted).
+    """
+    result = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+    provider = result.scalar_one_or_none()
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    from app.providers.registry import provider_registry
+    try:
+        adapter = provider_registry.get_adapter(provider)
+        discovered = await adapter.list_models()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch models: {exc}") from exc
+
+    # Filter out models already saved for this provider
+    existing_result = await db.execute(select(Model).where(Model.provider_id == provider_id))
+    existing_names = {m.model_name for m in existing_result.scalars().all()}
+
+    return [
+        DiscoveredModel(**d)
+        for d in discovered
+        if d["model_name"] not in existing_names
+    ]
+
+
+@router.post("/{provider_id}/models/bulk", response_model=list[ModelResponse], status_code=201)
+async def bulk_import_models(
+    provider_id: uuid.UUID,
+    body: BulkImportRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Import multiple discovered models at once."""
+    result = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    # Skip duplicates
+    existing_result = await db.execute(select(Model).where(Model.provider_id == provider_id))
+    existing_names = {m.model_name for m in existing_result.scalars().all()}
+
+    created: list[Model] = []
+    for m in body.models:
+        if m.model_name in existing_names:
+            continue
+        record = Model(
+            provider_id=provider_id,
+            model_name=m.model_name,
+            display_name=m.display_name,
+            context_window=m.context_window,
+        )
+        db.add(record)
+        created.append(record)
+
+    await db.flush()
+    return created
 
 
 @router.post("/{provider_id}/circuit/open")

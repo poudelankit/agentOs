@@ -186,6 +186,31 @@ class OpenAIAdapter(ModelAdapter):
         except Exception:
             return False
 
+    async def list_models(self) -> list[dict]:
+        """Fetch models from the OpenAI (or compatible) API, filter to chat-capable ones."""
+        # Prefixes that indicate chat / reasoning models worth showing
+        CHAT_PREFIXES = ("gpt-", "o1", "o3", "chatgpt-", "deepseek-")
+        # Prefixes to skip even if they match above (embeddings, tts, images, etc.)
+        SKIP_PREFIXES = (
+            "text-embedding", "text-moderation", "text-search",
+            "whisper", "tts", "dall-e", "davinci", "babbage", "ada", "curie",
+        )
+        try:
+            page = await self._client.models.list()
+            models = sorted(page.data, key=lambda m: m.id)
+            results = []
+            for m in models:
+                mid = m.id.lower()
+                if any(mid.startswith(s) for s in SKIP_PREFIXES):
+                    continue
+                # Include if it looks like a chat model, or if the list is small
+                # (local/DeepSeek providers may have unconventional names)
+                if any(mid.startswith(p) for p in CHAT_PREFIXES) or len(models) <= 20:
+                    results.append({"model_name": m.id, "display_name": None, "context_window": None})
+            return results
+        except Exception:
+            return []
+
     def _estimate_cost(self, usage: TokenUsage, model: str) -> float:
         prices = COST_TABLE.get(model, {"input": 0.0, "output": 0.0})
         return (

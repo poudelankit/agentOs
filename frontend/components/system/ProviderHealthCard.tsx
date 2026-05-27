@@ -4,9 +4,9 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Activity, Zap, AlertCircle, CheckCircle2, RefreshCw, Loader2,
-  Plus, ChevronDown, ChevronUp, X, Package,
+  Plus, ChevronDown, ChevronUp, X, Package, Download,
 } from "lucide-react";
-import { providers, type ModelProvider, type ProviderHealth, type ProviderModel } from "@/lib/api";
+import { providers, type ModelProvider, type ProviderHealth, type ProviderModel, type DiscoveredModel } from "@/lib/api";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -28,6 +28,10 @@ export function ProviderHealthCard({ provider }: ProviderHealthCardProps) {
   const [showModels, setShowModels] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [addForm, setAddForm] = useState({ model_name: "", display_name: "", context_window: "" });
+  // Discover state
+  const [discovered, setDiscovered] = useState<DiscoveredModel[] | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [isFetching, setIsFetching] = useState(false);
 
   // ── Health ──────────────────────────────────────────────────────────────────
 
@@ -90,6 +94,44 @@ export function ProviderHealthCard({ provider }: ProviderHealthCardProps) {
       toast.error(msg ?? "Failed to add model");
     },
   });
+
+  const fetchDiscovered = async () => {
+    setIsFetching(true);
+    setDiscovered(null);
+    setSelected(new Set());
+    try {
+      const list = await providers.discover(provider.id);
+      setDiscovered(list);
+      // Pre-select all by default
+      setSelected(new Set(list.map((m) => m.model_name)));
+    } catch {
+      toast.error("Could not fetch models from provider API");
+    } finally {
+      setIsFetching(false);
+    }
+  };
+
+  const bulkImport = useMutation({
+    mutationFn: () => {
+      const toImport = (discovered ?? []).filter((m) => selected.has(m.model_name));
+      return providers.bulkImport(provider.id, toImport);
+    },
+    onSuccess: (imported) => {
+      qc.invalidateQueries({ queryKey: ["provider-models", provider.id] });
+      setDiscovered(null);
+      setSelected(new Set());
+      toast.success(`${imported.length} model${imported.length !== 1 ? "s" : ""} imported`);
+    },
+    onError: () => toast.error("Failed to import models"),
+  });
+
+  const toggleSelect = (name: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(name) ? next.delete(name) : next.add(name);
+      return next;
+    });
+  };
 
   // ── Derived ─────────────────────────────────────────────────────────────────
 
@@ -246,15 +288,113 @@ export function ProviderHealthCard({ provider }: ProviderHealthCardProps) {
               </div>
             )}
 
+            {/* ── Auto-discover from API ── */}
+            {!showAddForm && discovered === null && (
+              <button
+                type="button"
+                onClick={fetchDiscovered}
+                disabled={isFetching}
+                className="flex items-center gap-1.5 text-xs font-medium text-violet-600 hover:text-violet-700 transition disabled:opacity-50"
+              >
+                {isFetching
+                  ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  : <Download className="h-3.5 w-3.5" />}
+                {isFetching ? "Fetching from API…" : "Fetch available models from API"}
+              </button>
+            )}
+
+            {/* Discovered model list with checkboxes */}
+            {discovered !== null && (
+              <div className="bg-white border rounded-xl overflow-hidden">
+                <div className="flex items-center justify-between px-3 py-2.5 border-b bg-gray-50">
+                  <p className="text-xs font-semibold text-gray-700">
+                    {discovered.length === 0
+                      ? "All available models already added"
+                      : `${discovered.length} new model${discovered.length !== 1 ? "s" : ""} found`}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    {discovered.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelected(
+                            selected.size === discovered.length
+                              ? new Set()
+                              : new Set(discovered.map((m) => m.model_name))
+                          )
+                        }
+                        className="text-xs text-blue-600 hover:underline"
+                      >
+                        {selected.size === discovered.length ? "Deselect all" : "Select all"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setDiscovered(null); setSelected(new Set()); }}
+                      className="p-0.5 rounded hover:bg-gray-200 text-gray-400 transition"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {discovered.length > 0 && (
+                  <>
+                    <div className="max-h-52 overflow-y-auto divide-y">
+                      {discovered.map((m) => (
+                        <label
+                          key={m.model_name}
+                          className="flex items-center gap-3 px-3 py-2 hover:bg-gray-50 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selected.has(m.model_name)}
+                            onChange={() => toggleSelect(m.model_name)}
+                            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="text-xs font-mono text-gray-700">{m.model_name}</span>
+                            {m.display_name && m.display_name !== m.model_name && (
+                              <span className="text-xs text-gray-400 ml-1.5">{m.display_name}</span>
+                            )}
+                          </div>
+                          {m.context_window && (
+                            <span className="text-[10px] text-gray-400 shrink-0">
+                              {m.context_window >= 1000
+                                ? `${(m.context_window / 1000).toFixed(0)}k`
+                                : m.context_window}
+                            </span>
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                    <div className="px-3 py-2.5 border-t bg-gray-50">
+                      <button
+                        type="button"
+                        onClick={() => bulkImport.mutate()}
+                        disabled={selected.size === 0 || bulkImport.isPending}
+                        className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 transition"
+                      >
+                        {bulkImport.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {bulkImport.isPending
+                          ? "Importing…"
+                          : `Import ${selected.size} selected`}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Custom model name toggle */}
-            {!showAddForm && (
+            {!showAddForm && discovered === null && (
               <button
                 type="button"
                 onClick={() => setShowAddForm(true)}
                 className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium transition"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {availablePresets.length > 0 ? "Custom model name…" : "Add model"}
+                {availablePresets.length > 0 ? "Custom model name…" : "Add model manually"}
               </button>
             )}
 

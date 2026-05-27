@@ -191,6 +191,21 @@ class AnthropicAdapter(ModelAdapter):
         except Exception:
             return False
 
+    async def list_models(self) -> list[dict]:
+        """Fetch available Claude models from the Anthropic API."""
+        try:
+            page = await self._client.models.list()
+            return [
+                {
+                    "model_name": m.id,
+                    "display_name": getattr(m, "display_name", None) or m.id,
+                    "context_window": None,
+                }
+                for m in sorted(page.data, key=lambda m: m.id)
+            ]
+        except Exception:
+            return []
+
     def _estimate_cost(self, usage: TokenUsage, model: str) -> float:
         key = next((k for k in COST_TABLE if model.startswith(k)), None)
         if not key:

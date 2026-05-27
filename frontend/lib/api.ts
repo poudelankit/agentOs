@@ -156,6 +156,12 @@ export interface ProviderModel {
   created_at: string;
 }
 
+export interface DiscoveredModel {
+  model_name: string;
+  display_name: string | null;
+  context_window: number | null;
+}
+
 export interface ProviderHealth {
   provider_id: string;
   circuit_state: "closed" | "open" | "half_open";
@@ -301,6 +307,10 @@ export const providers = {
     api.get<ProviderModel[]>(`/api/model-providers/${id}/models`).then((r) => r.data),
   addModel: (id: string, data: Partial<ProviderModel>) =>
     api.post<ProviderModel>(`/api/model-providers/${id}/models`, data).then((r) => r.data),
+  discover: (id: string) =>
+    api.get<DiscoveredModel[]>(`/api/model-providers/${id}/discover`).then((r) => r.data),
+  bulkImport: (id: string, models: DiscoveredModel[]) =>
+    api.post<ProviderModel[]>(`/api/model-providers/${id}/models/bulk`, { models }).then((r) => r.data),
   health: (id: string) =>
     api.get<ProviderHealth>(`/api/model-providers/${id}/health`).then((r) => r.data),
   test: (id: string) =>

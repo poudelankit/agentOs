@@ -147,6 +147,32 @@ class GeminiAdapter(ModelAdapter):
         except Exception:
             return False
 
+    async def list_models(self) -> list[dict]:
+        """Fetch Gemini models that support generateContent (i.e. chat/generation)."""
+        import asyncio
+        try:
+            all_models = await asyncio.get_event_loop().run_in_executor(
+                None, lambda: list(self._genai.list_models())
+            )
+            results = []
+            for m in sorted(all_models, key=lambda x: x.name):
+                # Only include models that can generate content
+                supported = getattr(m, "supported_generation_methods", [])
+                if "generateContent" not in supported:
+                    continue
+                # Strip "models/" prefix from the name
+                model_id = m.name.replace("models/", "")
+                display = getattr(m, "display_name", None) or model_id
+                context = getattr(m, "input_token_limit", None)
+                results.append({
+                    "model_name": model_id,
+                    "display_name": display,
+                    "context_window": context,
+                })
+            return results
+        except Exception:
+            return []
+
     def _estimate_cost(self, usage: TokenUsage, model: str) -> float:
         key = next((k for k in COST_TABLE if model.startswith(k)), None)
         if not key:

@@ -86,6 +86,14 @@ class ModelAdapter(ABC):
     async def health_check(self) -> bool:
         """Returns True if the provider is reachable and usable."""
 
+    async def list_models(self) -> list[dict]:
+        """
+        Return available models from the provider API.
+        Each dict has: model_name (str), display_name (str|None), context_window (int|None).
+        Default: returns empty list (override in adapters that support it).
+        """
+        return []
+
     def _estimate_cost(self, usage: TokenUsage, model: str) -> float:
         """Override in subclasses with actual pricing data."""
         return 0.0
