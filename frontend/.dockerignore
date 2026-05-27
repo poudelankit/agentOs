@@ -1,0 +1,14 @@
+node_modules
+.next
+!public
+out
+.git
+*.md
+.env*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+coverage
+.nyc_output
+.turbo
+.vercel

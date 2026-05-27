@@ -1,0 +1,95 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentos-backend"
+version = "0.1.0"
+description = "AgentOS - Production Multi-Agent Orchestration Platform"
+requires-python = ">=3.11"
+dependencies = [
+    # Web framework
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+    # Database
+    "sqlalchemy>=2.0.36",
+    "sqlmodel>=0.0.22",
+    "alembic>=1.14.0",
+    "asyncpg>=0.30.0",
+    "psycopg2-binary>=2.9.10",
+    # Redis + workers
+    "redis>=5.2.0",
+    "celery[redis]>=5.4.0",
+    "kombu>=5.4.0",
+    # Validation
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "email-validator>=2.2.0",
+    # Auth
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]>=1.7.4",
+    "bcrypt>=3.2.0,<4.0.0",  # passlib 1.7.4 incompatible with bcrypt>=4
+    # HTTP
+    "httpx>=0.28.0",
+    "aiohttp>=3.11.0",
+    # AI Providers
+    "openai>=1.58.0",
+    "anthropic>=0.40.0",
+    "google-generativeai>=0.8.3",
+    # Vector / embeddings
+    "pgvector>=0.3.6",
+    "numpy>=1.26.4",
+    # Observability
+    "opentelemetry-sdk>=1.29.0",
+    "opentelemetry-instrumentation-fastapi>=0.50b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.50b0",
+    "prometheus-client>=0.21.0",
+    "structlog>=24.4.0",
+    # Utilities
+    "tenacity>=9.0.0",
+    "python-slugify>=8.0.4",
+    "shortuuid>=1.0.13",
+    "python-dotenv>=1.0.1",
+    "cryptography>=44.0.0",
+    "pyhumps>=3.8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "httpx>=0.28.0",
+    "asgi-lifespan>=2.1.0",
+    "aiosqlite>=0.20.0",
+    "factory-boy>=3.3.1",
+    "faker>=33.1.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM"]
+ignore = ["B008", "N815"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::pytest.PytestUnraisableExceptionWarning",
+]

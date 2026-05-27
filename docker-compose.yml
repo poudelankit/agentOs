@@ -1,0 +1,120 @@
+services:
+  # ── Postgres with pgvector ─────────────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: agentos-postgres
+    environment:
+      POSTGRES_USER: agentos
+      POSTGRES_PASSWORD: agentos
+      POSTGRES_DB: agentos
+    ports:
+      - "54320:5432"   # host 54320 → container 5432 (avoids clash with local postgres)
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentos"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: agentos-redis
+    ports:
+      - "63790:6379"   # host 63790 → container 6379 (avoids clash with local redis)
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Backend API ────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agentos-backend
+    env_file: ./backend/.env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: sh /app/scripts/start.sh
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Celery Worker (Runs) ───────────────────────────────────────────────────
+  worker-runs:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agentos-worker-runs
+    env_file: ./backend/.env
+    depends_on:
+      - postgres
+      - redis
+    command: celery -A app.workers.celery_app worker -Q runs -c 4 --loglevel=info
+    volumes:
+      - ./backend:/app
+    healthcheck:
+      disable: true
+
+  # ── Celery Worker (Webhooks + Timeouts) ────────────────────────────────────
+  worker-ops:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agentos-worker-ops
+    env_file: ./backend/.env
+    depends_on:
+      - postgres
+      - redis
+    command: celery -A app.workers.celery_app worker -Q webhooks,timeouts -c 2 --loglevel=info
+    volumes:
+      - ./backend:/app
+    healthcheck:
+      disable: true
+
+  # ── Celery Beat (Scheduler) ────────────────────────────────────────────────
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agentos-beat
+    env_file: ./backend/.env
+    depends_on:
+      - postgres
+      - redis
+    command: celery -A app.workers.celery_app beat --loglevel=info
+    volumes:
+      - ./backend:/app
+    healthcheck:
+      disable: true
+
+  # ── Frontend ───────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: agentos-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+
+volumes:
+  postgres_data:
+  redis_data:
