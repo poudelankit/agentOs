@@ -214,3 +214,23 @@ async def list_prompt_versions(agent_id: uuid.UUID, db: AsyncSession = Depends(g
         .order_by(AgentPromptVersion.version.desc())
     )
     return list(result.scalars().all())
+
+
+@router.delete("/api/agents/{agent_id}", status_code=204)
+async def delete_agent(
+    agent_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(Agent).where(Agent.id == agent_id))
+    agent = result.scalar_one_or_none()
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    # Soft-delete: mark inactive so FK references in runs/tasks remain valid
+    agent.is_active = False
+    db.add(AuditLog(
+        project_id=agent.project_id, actor_type="human_user",
+        actor_id=str(current_user.id), action="agent.deleted",
+        resource_type="agent", resource_id=str(agent.id),
+    ))

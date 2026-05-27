@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Bot, Play, Users, Database, Zap, CheckCircle, Activity, ArrowLeft, Bell,
+  Bot, Play, Users, Database, Zap, CheckCircle, Activity, ArrowLeft, Bell, Trash2,
 } from "lucide-react";
 import { projects, runs, agents, decisions as decisionsApi, hitl } from "@/lib/api";
 import { cn, statusColor, formatRelativeTime } from "@/lib/utils";
@@ -18,6 +18,7 @@ export default function ProjectPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"overview" | "runs" | "agents" | "decisions" | "memory" | "team" | "approvals">("overview");
   const [runRequest, setRunRequest] = useState("");
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const qc = useQueryClient();
 
   const { data: project } = useQuery({
@@ -49,6 +50,15 @@ export default function ProjectPage() {
     refetchInterval: 30_000,
   });
 
+  const deleteProject = useMutation({
+    mutationFn: () => projects.delete(projectId),
+    onSuccess: () => {
+      toast.success("Project deleted");
+      router.push("/projects");
+    },
+    onError: () => toast.error("Failed to delete project"),
+  });
+
   const createRun = useMutation({
     mutationFn: () => runs.create(projectId, { user_request: runRequest }),
     onSuccess: (run) => {
@@ -78,24 +88,34 @@ export default function ProjectPage() {
     <div className="bg-gray-50">
       {/* Header */}
       <header className="bg-white border-b px-8 py-4">
-        <div className="flex items-center gap-3 mb-3">
-          <Link href="/projects" className="text-gray-400 hover:text-gray-700 transition">
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold">{project.name}</h1>
-              <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(project.status))}>
-                {project.status}
-              </span>
-              {(pendingHitl?.length ?? 0) > 0 && (
-                <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-100 text-amber-800 animate-pulse">
-                  {pendingHitl?.length} approval{pendingHitl!.length > 1 ? "s" : ""} pending
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-3">
+            <Link href="/projects" className="text-gray-400 hover:text-gray-700 transition">
+              <ArrowLeft className="h-5 w-5" />
+            </Link>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold">{project.name}</h1>
+                <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(project.status))}>
+                  {project.status}
                 </span>
-              )}
+                {(pendingHitl?.length ?? 0) > 0 && (
+                  <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-100 text-amber-800 animate-pulse">
+                    {pendingHitl?.length} approval{pendingHitl!.length > 1 ? "s" : ""} pending
+                  </span>
+                )}
+              </div>
+              {project.goal && <p className="text-sm text-gray-500">{project.goal}</p>}
             </div>
-            {project.goal && <p className="text-sm text-gray-500">{project.goal}</p>}
           </div>
+          <button
+            onClick={() => setShowDeleteConfirm(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
+            title="Delete project"
+          >
+            <Trash2 className="h-4 w-4" />
+            Delete
+          </button>
         </div>
         {/* Tabs */}
         <div className="flex gap-1 flex-wrap">
@@ -295,6 +315,43 @@ export default function ProjectPage() {
           <TeamTab projectId={projectId} />
         )}
       </main>
+
+      {/* Delete project confirmation */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2 bg-red-100 rounded-lg">
+                <Trash2 className="h-5 w-5 text-red-600" />
+              </div>
+              <h2 className="text-lg font-bold">Delete project?</h2>
+            </div>
+            <p className="text-sm text-gray-600 mb-2">
+              This will permanently delete{" "}
+              <span className="font-semibold">{project.name}</span> and all its
+              runs, agents, and data.
+            </p>
+            <p className="text-xs text-red-600 font-medium bg-red-50 rounded-lg px-3 py-2 mb-6">
+              This action cannot be undone.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                className="flex-1 px-4 py-2 border rounded-lg text-sm hover:bg-gray-50 transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => deleteProject.mutate()}
+                disabled={deleteProject.isPending}
+                className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg text-sm hover:bg-red-700 disabled:opacity-50 transition"
+              >
+                {deleteProject.isPending ? "Deleting…" : "Delete project"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

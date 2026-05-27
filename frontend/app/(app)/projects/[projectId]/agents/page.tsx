@@ -26,8 +26,7 @@ export default function AgentsPage() {
   });
 
   const deleteAgent = useMutation({
-    mutationFn: (id: string) =>
-      fetch(`/api/agents/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("access_token")}` } }),
+    mutationFn: (id: string) => agents.delete(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["agents", projectId] });
       toast.success("Agent deleted");

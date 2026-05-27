@@ -126,6 +126,18 @@ export interface ModelProvider {
   created_at: string;
 }
 
+export interface ProviderModel {
+  id: string;
+  provider_id: string;
+  model_name: string;
+  display_name: string | null;
+  context_window: number | null;
+  capabilities: Record<string, unknown>;
+  cost_profile: Record<string, unknown>;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface ProviderHealth {
   provider_id: string;
   circuit_state: "closed" | "open" | "half_open";
@@ -212,6 +224,7 @@ export const agents = {
     api.post<Agent>(`/api/projects/${projectId}/agents`, data).then((r) => r.data),
   update: (id: string, data: Partial<Agent>) =>
     api.patch<Agent>(`/api/agents/${id}`, data).then((r) => r.data),
+  delete: (id: string) => api.delete(`/api/agents/${id}`),
   promptVersions: (id: string) =>
     api.get(`/api/agents/${id}/prompt-versions`).then((r) => r.data),
 };
@@ -241,6 +254,10 @@ export const providers = {
   get: (id: string) => api.get<ModelProvider>(`/api/model-providers/${id}`).then((r) => r.data),
   create: (data: Partial<ModelProvider>) =>
     api.post<ModelProvider>("/api/model-providers", data).then((r) => r.data),
+  models: (id: string) =>
+    api.get<ProviderModel[]>(`/api/model-providers/${id}/models`).then((r) => r.data),
+  addModel: (id: string, data: Partial<ProviderModel>) =>
+    api.post<ProviderModel>(`/api/model-providers/${id}/models`, data).then((r) => r.data),
   health: (id: string) =>
     api.get<ProviderHealth>(`/api/model-providers/${id}/health`).then((r) => r.data),
   test: (id: string) =>

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Bot, Plus, ChevronRight, Clock, Activity } from "lucide-react";
+import { Bot, Plus, ChevronRight, Clock, Trash2 } from "lucide-react";
 import { projects, type Project } from "@/lib/api";
 import { cn, statusColor, formatRelativeTime } from "@/lib/utils";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { toast } from "sonner";
 export default function ProjectsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ name: "", goal: "", description: "" });
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const qc = useQueryClient();
 
   const { data, isLoading } = useQuery({
@@ -28,6 +29,18 @@ export default function ProjectsPage() {
     },
     onError: () => toast.error("Failed to create project"),
   });
+
+  const deleteProject = useMutation({
+    mutationFn: (id: string) => projects.delete(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      setConfirmDeleteId(null);
+      toast.success("Project deleted");
+    },
+    onError: () => toast.error("Failed to delete project"),
+  });
+
+  const projectToDelete = data?.find((p) => p.id === confirmDeleteId);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -66,26 +79,36 @@ export default function ProjectsPage() {
         ) : (
           <div className="grid gap-3">
             {data.map((p) => (
-              <Link
-                key={p.id}
-                href={`/projects/${p.id}`}
-                className="flex items-center justify-between bg-white border rounded-xl px-6 py-4 hover:border-blue-200 hover:shadow-sm transition group"
-              >
-                <div>
-                  <div className="flex items-center gap-3 mb-1">
-                    <h3 className="font-semibold text-gray-900">{p.name}</h3>
-                    <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(p.status))}>
-                      {p.status}
-                    </span>
+              <div key={p.id} className="relative group">
+                <Link
+                  href={`/projects/${p.id}`}
+                  className="flex items-center justify-between bg-white border rounded-xl px-6 py-4 hover:border-blue-200 hover:shadow-sm transition pr-14"
+                >
+                  <div>
+                    <div className="flex items-center gap-3 mb-1">
+                      <h3 className="font-semibold text-gray-900">{p.name}</h3>
+                      <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(p.status))}>
+                        {p.status}
+                      </span>
+                    </div>
+                    {p.goal && <p className="text-sm text-gray-500 line-clamp-1">{p.goal}</p>}
+                    <div className="flex items-center gap-1 mt-1 text-xs text-gray-400">
+                      <Clock className="h-3 w-3" />
+                      {formatRelativeTime(p.created_at)}
+                    </div>
                   </div>
-                  {p.goal && <p className="text-sm text-gray-500 line-clamp-1">{p.goal}</p>}
-                  <div className="flex items-center gap-1 mt-1 text-xs text-gray-400">
-                    <Clock className="h-3 w-3" />
-                    {formatRelativeTime(p.created_at)}
-                  </div>
-                </div>
-                <ChevronRight className="h-5 w-5 text-gray-300 group-hover:text-blue-500 transition" />
-              </Link>
+                  <ChevronRight className="h-5 w-5 text-gray-300 group-hover:text-blue-500 transition" />
+                </Link>
+
+                {/* Delete button — sits over the card, doesn't trigger nav */}
+                <button
+                  onClick={(e) => { e.preventDefault(); setConfirmDeleteId(p.id); }}
+                  className="absolute right-12 top-1/2 -translate-y-1/2 p-2 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-red-50 text-gray-300 hover:text-red-500 transition"
+                  title="Delete project"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -104,6 +127,8 @@ export default function ProjectsPage() {
                   placeholder="e.g. Nepal Tourist App"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  onKeyDown={(e) => e.key === "Enter" && form.name && create.mutate(form)}
+                  autoFocus
                 />
               </div>
               <div>
@@ -130,6 +155,43 @@ export default function ProjectsPage() {
                 className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50 transition"
               >
                 {create.isPending ? "Creating…" : "Create project"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete confirmation modal */}
+      {confirmDeleteId && projectToDelete && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2 bg-red-100 rounded-lg">
+                <Trash2 className="h-5 w-5 text-red-600" />
+              </div>
+              <h2 className="text-lg font-bold">Delete project?</h2>
+            </div>
+            <p className="text-sm text-gray-600 mb-2">
+              This will permanently delete{" "}
+              <span className="font-semibold">{projectToDelete.name}</span> and all its
+              runs, agents, and data.
+            </p>
+            <p className="text-xs text-red-600 font-medium bg-red-50 rounded-lg px-3 py-2 mb-6">
+              This action cannot be undone.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setConfirmDeleteId(null)}
+                className="flex-1 px-4 py-2 border rounded-lg text-sm hover:bg-gray-50 transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => deleteProject.mutate(confirmDeleteId)}
+                disabled={deleteProject.isPending}
+                className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg text-sm hover:bg-red-700 disabled:opacity-50 transition"
+              >
+                {deleteProject.isPending ? "Deleting…" : "Delete project"}
               </button>
             </div>
           </div>

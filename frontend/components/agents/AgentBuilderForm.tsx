@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { X, Loader2, Bot, Info } from "lucide-react";
+import { X, Loader2, Bot, Info, ChevronRight } from "lucide-react";
 import { agents, providers, type Agent } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -47,9 +47,23 @@ export function AgentBuilderForm({ projectId, existing, onClose }: AgentBuilderF
     change_reason: "",
   });
 
+  // Track selected provider separately (not sent to backend)
+  const [selectedProviderId, setSelectedProviderId] = useState<string>(() => {
+    // On edit, we don't know which provider the existing model_id belongs to yet.
+    // We'll resolve it after providers + models load.
+    return "";
+  });
+
   const { data: allProviders } = useQuery({
     queryKey: ["providers"],
     queryFn: providers.list,
+  });
+
+  // Load models for the selected provider
+  const { data: providerModels, isLoading: modelsLoading } = useQuery({
+    queryKey: ["provider-models", selectedProviderId],
+    queryFn: () => providers.models(selectedProviderId),
+    enabled: !!selectedProviderId,
   });
 
   const save = useMutation({
@@ -62,8 +76,14 @@ export function AgentBuilderForm({ projectId, existing, onClose }: AgentBuilderF
       toast.success(isEdit ? "Agent updated" : "Agent created");
       onClose();
     },
-    onError: () => toast.error("Failed to save agent"),
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast.error(typeof msg === "string" ? msg : "Failed to save agent");
+    },
   });
+
+  const canSave = !!(form.name && form.role && form.model_id);
 
   const toggleTool = (tool: string) => {
     setForm((f) => ({
@@ -75,6 +95,7 @@ export function AgentBuilderForm({ projectId, existing, onClose }: AgentBuilderF
   };
 
   const promptChanged = isEdit && form.system_prompt !== existing?.system_prompt;
+  const hasProviders = (allProviders ?? []).length > 0;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -136,24 +157,87 @@ export function AgentBuilderForm({ projectId, existing, onClose }: AgentBuilderF
             </div>
           </div>
 
-          {/* Model selector */}
+          {/* Model selector — two-level: provider → model */}
           <div>
-            <label className="block text-sm font-medium mb-1.5">Model provider</label>
-            <select
-              className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              value={form.model_id}
-              onChange={(e) => setForm({ ...form, model_id: e.target.value })}
-            >
-              <option value="">Select a provider / model</option>
-              {(allProviders ?? []).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.provider_type})
-                </option>
-              ))}
-            </select>
-            {(allProviders ?? []).length === 0 && (
-              <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
-                <Info className="h-3 w-3" /> No providers configured yet. Add one in Settings → Providers.
+            <label className="block text-sm font-medium mb-1.5">
+              Model <span className="text-red-500">*</span>
+            </label>
+            {!hasProviders ? (
+              <div className="flex items-center gap-2 text-sm text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+                <Info className="h-4 w-4 shrink-0" />
+                <span>
+                  No providers configured yet.{" "}
+                  <a href="/settings/providers" className="underline font-medium">
+                    Add one in Settings → Providers
+                  </a>{" "}
+                  first.
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-stretch gap-2">
+                {/* Step 1: Provider */}
+                <div className="flex-1">
+                  <p className="text-xs text-gray-500 mb-1">Provider</p>
+                  <select
+                    className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={selectedProviderId}
+                    onChange={(e) => {
+                      setSelectedProviderId(e.target.value);
+                      setForm((f) => ({ ...f, model_id: "" })); // reset model on provider change
+                    }}
+                  >
+                    <option value="">Select provider…</option>
+                    {(allProviders ?? []).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.provider_type})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Arrow */}
+                <div className="flex items-end pb-2.5">
+                  <ChevronRight className="h-4 w-4 text-gray-300" />
+                </div>
+
+                {/* Step 2: Model */}
+                <div className="flex-1">
+                  <p className="text-xs text-gray-500 mb-1">Model</p>
+                  <select
+                    className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400"
+                    value={form.model_id}
+                    disabled={!selectedProviderId || modelsLoading}
+                    onChange={(e) => setForm({ ...form, model_id: e.target.value })}
+                  >
+                    <option value="">
+                      {!selectedProviderId
+                        ? "Pick a provider first"
+                        : modelsLoading
+                        ? "Loading…"
+                        : (providerModels ?? []).length === 0
+                        ? "No models — add one in Settings"
+                        : "Select model…"}
+                    </option>
+                    {(providerModels ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.display_name ?? m.model_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* Show currently selected model on edit */}
+            {isEdit && existing?.model_id && !selectedProviderId && (
+              <p className="text-xs text-gray-400 mt-1.5">
+                Current model ID: {existing.model_id} — select a provider above to change it
+              </p>
+            )}
+            {/* Required field reminder */}
+            {!form.model_id && hasProviders && selectedProviderId && (providerModels ?? []).length > 0 && (
+              <p className="text-xs text-red-500 mt-1.5 flex items-center gap-1">
+                <Info className="h-3 w-3" /> Please select a model to continue
               </p>
             )}
           </div>
@@ -227,7 +311,7 @@ export function AgentBuilderForm({ projectId, existing, onClose }: AgentBuilderF
               <label className="flex items-center gap-3 cursor-pointer pb-2.5">
                 <div
                   className={cn(
-                    "relative w-10 h-6 rounded-full transition",
+                    "relative w-10 h-6 rounded-full transition cursor-pointer",
                     form.can_make_final_decision ? "bg-blue-600" : "bg-gray-300"
                   )}
                   onClick={() => setForm({ ...form, can_make_final_decision: !form.can_make_final_decision })}
@@ -253,7 +337,8 @@ export function AgentBuilderForm({ projectId, existing, onClose }: AgentBuilderF
           </button>
           <button
             onClick={() => save.mutate()}
-            disabled={!form.name || !form.role || save.isPending}
+            disabled={!canSave || save.isPending}
+            title={!canSave ? "Name, role, and model are required" : undefined}
             className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition"
           >
             {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
