@@ -1,13 +1,16 @@
 """
 Anthropic Claude provider adapter.
-Supports extended thinking, tool use, and structured output via JSON mode.
+Supports extended thinking, tool use, structured output, and multimodal attachments.
 """
 from __future__ import annotations
 
+import base64
 import json
+from pathlib import Path
 from typing import Any
 
 from app.providers.base import (
+    Attachment,
     ModelAdapter,
     PermanentProviderError,
     ProviderRequest,
@@ -38,11 +41,76 @@ class AnthropicAdapter(ModelAdapter):
         except ImportError as exc:
             raise RuntimeError("anthropic package not installed") from exc
 
+    # ── Multimodal helper ────────────────────────────────────────────────────────
+
+    def _inject_attachments(
+        self, messages: list[dict[str, Any]], attachments: list[Attachment]
+    ) -> list[dict[str, Any]]:
+        """Inject attachments into the last user message as Anthropic content blocks."""
+        if not attachments:
+            return messages
+
+        last_user_idx: int | None = None
+        for i in range(len(messages) - 1, -1, -1):
+            if messages[i].get("role") == "user":
+                last_user_idx = i
+                break
+        if last_user_idx is None:
+            return messages
+
+        msgs = [dict(m) for m in messages]
+        last_msg = msgs[last_user_idx]
+        existing = last_msg.get("content", "")
+
+        att_blocks: list[dict[str, Any]] = []
+        for att in attachments:
+            try:
+                data = Path(att.storage_path).read_bytes()
+                b64 = base64.b64encode(data).decode()
+                if att.category == "image":
+                    att_blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": att.content_type,
+                            "data": b64,
+                        },
+                    })
+                elif att.category == "document":  # PDF
+                    att_blocks.append({
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "application/pdf",
+                            "data": b64,
+                        },
+                    })
+                elif att.category == "text":
+                    text = data.decode("utf-8", errors="replace")
+                    att_blocks.append({
+                        "type": "text",
+                        "text": f"\n\n=== Attached file: {att.filename} ===\n{text}",
+                    })
+            except Exception:
+                pass
+
+        # Attachment blocks first, user text last
+        if isinstance(existing, str) and existing:
+            content_blocks = att_blocks + [{"type": "text", "text": existing}]
+        elif isinstance(existing, list):
+            content_blocks = att_blocks + existing
+        else:
+            content_blocks = att_blocks
+
+        msgs[last_user_idx] = {**last_msg, "content": content_blocks}
+        return msgs
+
     async def generate(self, request: ProviderRequest) -> ProviderResponse:
-        # Separate system messages
+        # Separate system messages and inject attachments
+        augmented = self._inject_attachments(request.messages, request.attachments)
         system_msg = ""
         user_messages = []
-        for msg in request.messages:
+        for msg in augmented:
             if msg["role"] == "system":
                 system_msg = msg["content"]
             else:

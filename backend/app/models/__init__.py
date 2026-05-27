@@ -26,3 +26,4 @@ from app.models.audit_log import AuditLog  # noqa: F401
 from app.models.provider_health_state import ProviderHealthState  # noqa: F401
 from app.models.provider_call_log import ProviderCallLog  # noqa: F401
 from app.models.tool_registry import ToolRegistry  # noqa: F401
+from app.models.upload import Upload  # noqa: F401

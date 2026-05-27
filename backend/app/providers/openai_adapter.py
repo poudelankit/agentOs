@@ -1,16 +1,19 @@
 """
 OpenAI provider adapter (GPT-4o, o-series, etc.)
-Supports function calling, structured output, and streaming.
+Supports function calling, structured output, streaming, and multimodal attachments.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from app.providers.base import (
+    Attachment,
     ModelAdapter,
     PermanentProviderError,
     ProviderRequest,
@@ -45,10 +48,69 @@ class OpenAIAdapter(ModelAdapter):
             raise RuntimeError("openai package not installed") from exc
         self._openai = __import__("openai")
 
+    # ── Multimodal helper ────────────────────────────────────────────────────────
+
+    def _inject_attachments(
+        self, messages: list[dict[str, Any]], attachments: list[Attachment]
+    ) -> list[dict[str, Any]]:
+        """Inject file attachments into the last user message as content blocks."""
+        if not attachments:
+            return messages
+
+        # Find last user message
+        last_user_idx: int | None = None
+        for i in range(len(messages) - 1, -1, -1):
+            if messages[i].get("role") == "user":
+                last_user_idx = i
+                break
+        if last_user_idx is None:
+            return messages
+
+        msgs = [dict(m) for m in messages]
+        last_msg = msgs[last_user_idx]
+        existing = last_msg.get("content", "")
+
+        # Normalise existing content to a list of blocks
+        if isinstance(existing, str):
+            blocks: list[dict[str, Any]] = [{"type": "text", "text": existing}] if existing else []
+        else:
+            blocks = list(existing)  # already a list
+
+        for att in attachments:
+            try:
+                data = Path(att.storage_path).read_bytes()
+                if att.category == "image":
+                    b64 = base64.b64encode(data).decode()
+                    blocks.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{att.content_type};base64,{b64}"},
+                    })
+                elif att.category == "text":
+                    text = data.decode("utf-8", errors="replace")
+                    blocks.append({
+                        "type": "text",
+                        "text": f"\n\n=== Attached file: {att.filename} ===\n{text}",
+                    })
+                elif att.category == "document":
+                    # OpenAI chat API doesn't support PDF base64 inline — add a text note
+                    blocks.append({
+                        "type": "text",
+                        "text": (
+                            f"\n\n[PDF attached: {att.filename} ({len(data):,} bytes). "
+                            "Note: PDF binary cannot be inlined for OpenAI — consider "
+                            "extracting text before sending.]"
+                        ),
+                    })
+            except Exception:
+                pass  # Skip unreadable attachments
+
+        msgs[last_user_idx] = {**last_msg, "content": blocks}
+        return msgs
+
     async def generate(self, request: ProviderRequest) -> ProviderResponse:
         kwargs: dict[str, Any] = {
             "model": request.model,
-            "messages": request.messages,
+            "messages": self._inject_attachments(request.messages, request.attachments),
             "temperature": request.temperature,
         }
         if request.max_tokens:

@@ -5,12 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Bot, Play, Users, Database, Zap, CheckCircle, Activity, ArrowLeft, Bell, Trash2,
+  Paperclip, X, FileText, Image as ImageIcon, FileType,
 } from "lucide-react";
-import { projects, runs, agents, decisions as decisionsApi, hitl } from "@/lib/api";
+import { projects, runs, agents, decisions as decisionsApi, hitl, uploads, type Upload, type AttachmentRef } from "@/lib/api";
 import { cn, statusColor, formatRelativeTime } from "@/lib/utils";
 import { HitlQueue } from "@/components/hitl/HitlQueue";
 import { MemoryExplorer } from "@/components/memory/MemoryExplorer";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { toast } from "sonner";
 
 export default function ProjectPage() {
@@ -19,6 +20,10 @@ export default function ProjectPage() {
   const [activeTab, setActiveTab] = useState<"overview" | "runs" | "agents" | "decisions" | "memory" | "team" | "approvals">("overview");
   const [runRequest, setRunRequest] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [uploadedAttachments, setUploadedAttachments] = useState<Upload[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
 
   const { data: project } = useQuery({
@@ -60,15 +65,63 @@ export default function ProjectPage() {
   });
 
   const createRun = useMutation({
-    mutationFn: () => runs.create(projectId, { user_request: runRequest }),
+    mutationFn: async () => {
+      // Step 1: Upload any newly selected files
+      let allAttachments: Upload[] = [...uploadedAttachments];
+      if (pendingFiles.length > 0) {
+        setIsUploading(true);
+        try {
+          const uploaded = await uploads.upload(projectId, pendingFiles);
+          allAttachments = [...allAttachments, ...uploaded];
+          setUploadedAttachments(allAttachments);
+          setPendingFiles([]);
+        } finally {
+          setIsUploading(false);
+        }
+      }
+
+      // Step 2: Create the run with attachment refs
+      const attachmentRefs: AttachmentRef[] = allAttachments.map((u) => ({
+        upload_id: u.id,
+        filename: u.filename,
+        content_type: u.content_type,
+        category: u.category,
+        storage_path: "",  // backend resolves this from upload_id
+      }));
+
+      return runs.create(projectId, {
+        user_request: runRequest,
+        attachments: attachmentRefs,
+      });
+    },
     onSuccess: (run) => {
       setRunRequest("");
+      setPendingFiles([]);
+      setUploadedAttachments([]);
       qc.invalidateQueries({ queryKey: ["runs", projectId] });
-      // Navigate straight to the live run detail page
       router.push(`/projects/${projectId}/runs/${run.id}`);
     },
-    onError: () => toast.error("Failed to start run"),
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast.error(msg ?? "Failed to start run");
+    },
   });
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    const combined = [...pendingFiles, ...files].slice(0, 10);
+    setPendingFiles(combined);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const removeFile = (idx: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const removeUpload = (idx: number) => {
+    setUploadedAttachments((prev) => prev.filter((_, i) => i !== idx));
+  };
 
   const tabs = [
     { id: "overview", label: "Overview", icon: Activity },
@@ -149,7 +202,53 @@ export default function ProjectPage() {
       <main className="max-w-6xl mx-auto px-8 py-8">
         {/* ── Quick run input ── */}
         <div className="bg-white border rounded-xl p-5 mb-6">
-          <div className="flex gap-3">
+          {/* Attachment chips */}
+          {(uploadedAttachments.length > 0 || pendingFiles.length > 0) && (
+            <div className="flex flex-wrap gap-2 mb-3">
+              {uploadedAttachments.map((u, i) => (
+                <AttachmentChip
+                  key={u.id}
+                  name={u.filename}
+                  category={u.category}
+                  size={u.size_bytes}
+                  onRemove={() => removeUpload(i)}
+                  uploaded
+                />
+              ))}
+              {pendingFiles.map((f, i) => (
+                <AttachmentChip
+                  key={`${f.name}-${i}`}
+                  name={f.name}
+                  category={fileCategory(f)}
+                  size={f.size}
+                  onRemove={() => removeFile(i)}
+                  uploaded={false}
+                />
+              ))}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            {/* Hidden file input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,application/pdf,text/*,.py,.ts,.tsx,.jsx,.md,.yaml,.yml,.sh,.sql,.csv,.json,.xml"
+              className="hidden"
+              onChange={handleFileSelect}
+            />
+            {/* Attach button */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={pendingFiles.length + uploadedAttachments.length >= 10}
+              className="flex-shrink-0 flex items-center justify-center w-10 h-10 border rounded-lg text-gray-400 hover:text-blue-600 hover:border-blue-400 hover:bg-blue-50 disabled:opacity-40 transition"
+              title="Attach files (images, PDFs, code)"
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+
             <input
               className="flex-1 border rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               placeholder="What should your agents work on? e.g. 'Design the backend architecture for the tourist app'"
@@ -159,13 +258,21 @@ export default function ProjectPage() {
             />
             <button
               onClick={() => createRun.mutate()}
-              disabled={!runRequest || createRun.isPending}
-              className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50 transition"
+              disabled={!runRequest || createRun.isPending || isUploading}
+              className="flex-shrink-0 flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50 transition"
             >
               <Play className="h-4 w-4" />
-              {createRun.isPending ? "Starting…" : "Run"}
+              {isUploading ? "Uploading…" : createRun.isPending ? "Starting…" : "Run"}
             </button>
           </div>
+
+          {(pendingFiles.length + uploadedAttachments.length) > 0 && (
+            <p className="text-xs text-gray-400 mt-2">
+              {pendingFiles.length + uploadedAttachments.length} file
+              {pendingFiles.length + uploadedAttachments.length !== 1 ? "s" : ""} attached
+              {pendingFiles.length > 0 && " (will be uploaded when you start the run)"}
+            </p>
+          )}
         </div>
 
         {/* ── Overview ── */}
@@ -471,6 +578,60 @@ function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string
         <span className="text-sm text-gray-500">{label}</span>
       </div>
       <p className="text-3xl font-bold">{value}</p>
+    </div>
+  );
+}
+
+// ── Attachment helpers ────────────────────────────────────────────────────────
+
+function fileCategory(f: File): "image" | "document" | "text" {
+  if (f.type.startsWith("image/")) return "image";
+  if (f.type === "application/pdf") return "document";
+  return "text";
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function AttachmentChip({
+  name,
+  category,
+  size,
+  onRemove,
+  uploaded,
+}: {
+  name: string;
+  category: "image" | "document" | "text";
+  size: number;
+  onRemove: () => void;
+  uploaded: boolean;
+}) {
+  const Icon =
+    category === "image" ? ImageIcon : category === "document" ? FileType : FileText;
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg border text-xs font-medium",
+        uploaded
+          ? "bg-green-50 border-green-200 text-green-800"
+          : "bg-gray-50 border-gray-200 text-gray-700"
+      )}
+    >
+      <Icon className="h-3.5 w-3.5 flex-shrink-0" />
+      <span className="max-w-[120px] truncate" title={name}>
+        {name}
+      </span>
+      <span className="text-gray-400 ml-0.5">{formatBytes(size)}</span>
+      <button
+        onClick={onRemove}
+        className="ml-0.5 p-0.5 rounded hover:bg-black/10 transition"
+        title="Remove"
+      >
+        <X className="h-3 w-3" />
+      </button>
     </div>
   );
 }

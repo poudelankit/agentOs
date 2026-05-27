@@ -20,6 +20,7 @@ from app.models.interrupt import Interrupt
 from app.models.project_member import ProjectMember
 from app.models.run import Run
 from app.models.task import Task
+from app.models.upload import Upload
 from app.models.user import User
 from app.config import settings
 
@@ -28,8 +29,18 @@ router = APIRouter(tags=["runs"])
 
 # ── Schemas ─────────────────────────────────────────────────────────────────
 
+class AttachmentRef(BaseModel):
+    """Lightweight reference to an already-uploaded file."""
+    upload_id: str
+    filename: str
+    content_type: str
+    category: str        # image | document | text
+    storage_path: str
+
+
 class RunCreateRequest(BaseModel):
     user_request: str
+    attachments: list[AttachmentRef] = []
 
 
 class InterruptRequest(BaseModel):
@@ -43,6 +54,7 @@ class RunResponse(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     user_request: str
+    attachments: list[dict] = []
     status: str
     current_phase: str | None
     created_at: datetime
@@ -77,10 +89,35 @@ async def create_run(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Validate and resolve attachment references
+    attachment_data: list[dict] = []
+    for att_ref in body.attachments:
+        result = await db.execute(
+            select(Upload).where(
+                Upload.id == uuid.UUID(att_ref.upload_id),
+                Upload.project_id == project_id,
+                Upload.is_active.is_(True),
+            )
+        )
+        upload = result.scalar_one_or_none()
+        if not upload:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Upload {att_ref.upload_id} not found in this project.",
+            )
+        attachment_data.append({
+            "upload_id": str(upload.id),
+            "filename": upload.original_filename,
+            "content_type": upload.content_type,
+            "category": att_ref.category,
+            "storage_path": upload.storage_path,
+        })
+
     run = Run(
         project_id=project_id,
         created_by_user_id=current_user.id,
         user_request=body.user_request,
+        attachments=attachment_data,
         status="created",
     )
     db.add(run)
@@ -93,7 +130,10 @@ async def create_run(
         event_type="run.created",
         actor_type="human_user",
         actor_id=str(current_user.id),
-        payload={"user_request": body.user_request},
+        payload={
+            "user_request": body.user_request,
+            "attachment_count": len(attachment_data),
+        },
     )
 
     # Enqueue the run for async execution

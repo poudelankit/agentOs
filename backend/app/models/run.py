@@ -18,6 +18,8 @@ class Run(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     user_request: Mapped[str] = mapped_column(Text, nullable=False)
+    # List of {upload_id, filename, content_type, size_bytes} dicts
+    attachments: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(
         String(64), nullable=False, default="created"
     )  # created | planning | plan_review | task_assignment | agent_execution | review | decision_pending | approved | memory_commit | completed | paused_by_human | interrupted | cancelled | failed

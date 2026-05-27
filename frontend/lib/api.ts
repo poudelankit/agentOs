@@ -81,10 +81,28 @@ export interface Agent {
   created_at: string;
 }
 
+export interface Upload {
+  id: string;
+  filename: string;
+  content_type: string;
+  category: "image" | "document" | "text";
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface AttachmentRef {
+  upload_id: string;
+  filename: string;
+  content_type: string;
+  category: "image" | "document" | "text";
+  storage_path: string;
+}
+
 export interface Run {
   id: string;
   project_id: string;
   user_request: string;
+  attachments: AttachmentRef[];
   status: string;
   current_phase: string | null;
   created_at: string;
@@ -235,8 +253,10 @@ export const runs = {
   list: (projectId: string) =>
     api.get<Run[]>(`/api/projects/${projectId}/runs`).then((r) => r.data),
   get: (id: string) => api.get<Run>(`/api/runs/${id}`).then((r) => r.data),
-  create: (projectId: string, data: { user_request: string }) =>
-    api.post<Run>(`/api/projects/${projectId}/runs`, data).then((r) => r.data),
+  create: (
+    projectId: string,
+    data: { user_request: string; attachments?: AttachmentRef[] }
+  ) => api.post<Run>(`/api/projects/${projectId}/runs`, data).then((r) => r.data),
   pause: (id: string) => api.post<Run>(`/api/runs/${id}/pause`).then((r) => r.data),
   resume: (id: string) => api.post<Run>(`/api/runs/${id}/resume`).then((r) => r.data),
   cancel: (id: string) => api.post<Run>(`/api/runs/${id}/cancel`).then((r) => r.data),
@@ -245,6 +265,29 @@ export const runs = {
   tasks: (id: string) => api.get<Task[]>(`/api/runs/${id}/tasks`).then((r) => r.data),
   events: (id: string, afterSequence = 0) =>
     api.get<RunEvent[]>(`/api/runs/${id}/events?after_sequence=${afterSequence}`).then((r) => r.data),
+};
+
+// ── Uploads ──────────────────────────────────────────────────────────────────
+
+export const uploads = {
+  /** Upload one or more files to a project. Returns metadata for each. */
+  upload: (projectId: string, files: File[]): Promise<Upload[]> => {
+    const form = new FormData();
+    files.forEach((f) => form.append("files", f));
+    return api
+      .post<Upload[]>(`/api/projects/${projectId}/uploads`, form, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      .then((r) => r.data);
+  },
+
+  list: (projectId: string) =>
+    api.get<Upload[]>(`/api/projects/${projectId}/uploads`).then((r) => r.data),
+
+  contentUrl: (uploadId: string): string => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
+    return `${BASE_URL}/api/uploads/${uploadId}/content?token=${token ?? ""}`;
+  },
 };
 
 // ── Providers ─────────────────────────────────────────────────────────────────

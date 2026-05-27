@@ -64,7 +64,7 @@ async def value_error_handler(request: Request, exc: ValueError):
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
-from app.api import users, projects, agents, runs, model_providers, webhooks, decisions, memory, hitl, reviews, tasks  # noqa: E402
+from app.api import users, projects, agents, runs, model_providers, webhooks, decisions, memory, hitl, reviews, tasks, uploads  # noqa: E402
 
 app.include_router(users.router)
 app.include_router(projects.router)
@@ -77,6 +77,7 @@ app.include_router(memory.router)
 app.include_router(hitl.router)
 app.include_router(reviews.router)
 app.include_router(tasks.router)
+app.include_router(uploads.router)
 
 
 # ── Health check ─────────────────────────────────────────────────────────────

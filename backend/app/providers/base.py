@@ -10,6 +10,16 @@ from typing import Any
 
 
 @dataclass
+class Attachment:
+    """A file attached to a run — injected into the provider request as content."""
+    upload_id: str
+    filename: str
+    content_type: str
+    category: str      # image | document | text
+    storage_path: str
+
+
+@dataclass
 class ProviderRequest:
     model: str
     messages: list[dict[str, Any]]
@@ -19,6 +29,7 @@ class ProviderRequest:
     max_tokens: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     stream: bool = False
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass

@@ -1,13 +1,15 @@
 """
 Google Gemini provider adapter.
-Supports function calling and structured output (JSON mode).
+Supports function calling, structured output, and multimodal attachments.
 """
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from app.providers.base import (
+    Attachment,
     ModelAdapter,
     PermanentProviderError,
     ProviderRequest,
@@ -35,6 +37,33 @@ class GeminiAdapter(ModelAdapter):
         except ImportError as exc:
             raise RuntimeError("google-generativeai package not installed") from exc
 
+    # ── Multimodal helper ────────────────────────────────────────────────────────
+
+    def _build_attachment_parts(self, attachments: list[Attachment]) -> list:
+        """Convert attachments to Gemini-compatible content parts."""
+        parts: list = []
+        for att in attachments:
+            try:
+                data = Path(att.storage_path).read_bytes()
+                if att.category == "image":
+                    try:
+                        from io import BytesIO
+
+                        from PIL import Image  # type: ignore[import]
+                        parts.append(Image.open(BytesIO(data)))
+                    except ImportError:
+                        # PIL not available — fall back to inline data blob
+                        parts.append({"mime_type": att.content_type, "data": data})
+                elif att.category == "text":
+                    text = data.decode("utf-8", errors="replace")
+                    parts.append(f"\n\n=== Attached file: {att.filename} ===\n{text}")
+                elif att.category == "document":
+                    # Gemini supports PDF via inline data blob
+                    parts.append({"mime_type": "application/pdf", "data": data})
+            except Exception:
+                pass
+        return parts
+
     async def generate(self, request: ProviderRequest) -> ProviderResponse:
         import asyncio
 
@@ -60,6 +89,9 @@ class GeminiAdapter(ModelAdapter):
         if request.output_schema:
             generation_config["response_mime_type"] = "application/json"
 
+        # Build attachment parts for the last user turn
+        att_parts = self._build_attachment_parts(request.attachments)
+
         try:
             model = self._genai.GenerativeModel(
                 model_name=request.model,
@@ -67,12 +99,13 @@ class GeminiAdapter(ModelAdapter):
                 generation_config=generation_config,
             )
             # Run in executor since google-generativeai is sync
+            last_parts = [last_user_msg or ""] + att_parts if att_parts else [last_user_msg or ""]
             response = await asyncio.get_event_loop().run_in_executor(
                 None,
                 lambda: model.generate_content(
-                    history[:-1] + [{"role": "user", "parts": [last_user_msg or ""]}]
+                    history[:-1] + [{"role": "user", "parts": last_parts}]
                     if len(history) > 1
-                    else last_user_msg or "",
+                    else last_parts,
                 ),
             )
         except Exception as exc:
