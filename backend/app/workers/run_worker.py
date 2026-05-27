@@ -27,6 +27,7 @@ def execute_run(self, run_id: str):
 
 async def _execute_run(run_id: uuid.UUID):
     from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
     from app.database import AsyncSessionLocal
     from app.models.run import Run
     from app.models.agent import Agent
@@ -56,13 +57,14 @@ async def _execute_run(run_id: uuid.UUID):
             await db.flush()
             await broadcast(str(run_id), "run.phase_changed", {"phase": "planning"})
 
-            # Find the supervisor agent
+            # Find the supervisor agent — eagerly load .model to avoid lazy-load
+            # errors when the relationship is accessed inside the async context.
             sup_result = await db.execute(
                 select(Agent).where(
                     Agent.project_id == run.project_id,
                     Agent.authority_level == "super",
                     Agent.is_active.is_(True),
-                ).limit(1)
+                ).options(selectinload(Agent.model)).limit(1)
             )
             supervisor = sup_result.scalar_one_or_none()
 
@@ -191,7 +193,10 @@ async def _execute_run(run_id: uuid.UUID):
                     task.completed_at = datetime.now(timezone.utc)
                     continue
 
-                agent_res = await db.execute(select(Agent).where(Agent.id == task.assigned_agent_id))
+                agent_res = await db.execute(
+                    select(Agent).where(Agent.id == task.assigned_agent_id)
+                    .options(selectinload(Agent.model))
+                )
                 agent = agent_res.scalar_one_or_none()
                 if not agent:
                     task.status = "rejected"
@@ -286,6 +291,7 @@ async def _execute_run(run_id: uuid.UUID):
 async def _select_agent(db, project_id: uuid.UUID, suggested_role: str = "worker"):
     """Select best agent for a task based on suggested authority level."""
     from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
     from app.models.agent import Agent
 
     result = await db.execute(
@@ -293,7 +299,7 @@ async def _select_agent(db, project_id: uuid.UUID, suggested_role: str = "worker
             Agent.project_id == project_id,
             Agent.authority_level == suggested_role,
             Agent.is_active.is_(True),
-        ).limit(1)
+        ).options(selectinload(Agent.model)).limit(1)
     )
     agent = result.scalar_one_or_none()
     if not agent:
@@ -303,7 +309,7 @@ async def _select_agent(db, project_id: uuid.UUID, suggested_role: str = "worker
                 Agent.project_id == project_id,
                 Agent.is_active.is_(True),
                 Agent.authority_level != "super",  # Reserve supervisor for planning
-            ).limit(1)
+            ).options(selectinload(Agent.model)).limit(1)
         )
         agent = result.scalar_one_or_none()
     return agent

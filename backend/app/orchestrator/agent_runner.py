@@ -78,11 +78,21 @@ class AgentRunner:
         """
         from app.models.agent_output import AgentOutput
         from app.models.agent_prompt_version import AgentPromptVersion
+        from app.models.model import Model
         from app.models.model_provider import ModelProvider
 
-        # Resolve model and provider
+        # Resolve model — use model_id FK directly to avoid triggering a lazy
+        # load on the agent.model relationship (not safe in async context).
+        model_result = await db.execute(
+            select(Model).where(Model.id == agent.model_id)
+        )
+        model = model_result.scalar_one_or_none()
+        if model is None:
+            raise ValueError(f"Model not found for agent {agent.id}")
+
+        # Resolve provider
         result = await db.execute(
-            select(ModelProvider).where(ModelProvider.id == agent.model.provider_id)
+            select(ModelProvider).where(ModelProvider.id == model.provider_id)
         )
         provider = result.scalar_one_or_none()
         if provider is None:
@@ -115,7 +125,7 @@ class AgentRunner:
 
         output_schema = agent.output_schema or self._default_output_schema()
         request = ProviderRequest(
-            model=agent.model.model_name,
+            model=model.model_name,
             messages=messages,
             output_schema=output_schema,
             temperature=0.2,
@@ -124,7 +134,7 @@ class AgentRunner:
 
         logger.info(
             "Executing task %s with agent %s (%s/%s)",
-            task.id, agent.name, provider.provider_type, agent.model.model_name,
+            task.id, agent.name, provider.provider_type, model.model_name,
         )
 
         response = await provider_gateway.call(

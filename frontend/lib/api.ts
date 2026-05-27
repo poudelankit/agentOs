@@ -105,8 +105,37 @@ export interface Run {
   attachments: AttachmentRef[];
   status: string;
   current_phase: string | null;
+  error_message: string | null;
   created_at: string;
   completed_at: string | null;
+}
+
+export interface TaskOutput {
+  task_id: string;
+  task_title: string;
+  task_objective: string;
+  task_status: string;
+  task_sequence_order: number;
+  output_id: string | null;
+  output: {
+    summary?: string;
+    findings?: string[];
+    assumptions?: string[];
+    risks?: string[];
+    recommendations?: string[];
+    sources?: string[];
+    confidence?: number;
+    needs_review?: boolean;
+    needs_clarification?: boolean;
+    deviation_flags?: string[];
+    tasks?: unknown[];
+    [key: string]: unknown;
+  } | null;
+  confidence: number | null;
+  output_status: string | null;
+  deviation_flags: string[];
+  model_name_used: string | null;
+  output_created_at: string | null;
 }
 
 export interface Task {
@@ -269,6 +298,7 @@ export const runs = {
   interrupt: (id: string, data: { message: string; interrupt_type?: string }) =>
     api.post(`/api/runs/${id}/interrupt`, data).then((r) => r.data),
   tasks: (id: string) => api.get<Task[]>(`/api/runs/${id}/tasks`).then((r) => r.data),
+  outputs: (id: string) => api.get<TaskOutput[]>(`/api/runs/${id}/outputs`).then((r) => r.data),
   events: (id: string, afterSequence = 0) =>
     api.get<RunEvent[]>(`/api/runs/${id}/events?after_sequence=${afterSequence}`).then((r) => r.data),
 };

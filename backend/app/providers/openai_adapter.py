@@ -36,17 +36,41 @@ COST_TABLE: dict[str, dict[str, float]] = {
 class OpenAIAdapter(ModelAdapter):
     provider_type = "openai"
 
-    def __init__(self, api_key: str, base_url: str | None = None):
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str | None = None,
+        supports_json_schema: bool = True,
+    ):
+        """
+        :param api_key: Provider API key.
+        :param base_url: Override the default OpenAI endpoint (DeepSeek, local, …).
+        :param supports_json_schema: Set False for providers that only support
+            ``response_format={"type":"json_object"}`` and reject the newer
+            ``json_schema`` structured-output type (e.g. DeepSeek, most local
+            models).  When False the adapter falls back to ``json_object`` and
+            parses the JSON content client-side.
+        """
         try:
             import openai
+            effective_base = base_url or "https://api.openai.com/v1"
+            # Guard: never pass an empty string — the openai client treats ""
+            # as "no key provided" and then raises a confusing error that
+            # mentions OPENAI_API_KEY even for non-OpenAI providers.
+            if not api_key:
+                raise ValueError(
+                    f"api_key must not be empty (base_url={effective_base!r}). "
+                    "Check the provider's secret_ref value."
+                )
             self._client = openai.AsyncOpenAI(
                 api_key=api_key,
-                base_url=base_url or "https://api.openai.com/v1",
+                base_url=effective_base,
                 http_client=httpx.AsyncClient(timeout=60.0),
             )
         except ImportError as exc:
             raise RuntimeError("openai package not installed") from exc
         self._openai = __import__("openai")
+        self._supports_json_schema = supports_json_schema
 
     # ── Multimodal helper ────────────────────────────────────────────────────────
 
@@ -119,14 +143,21 @@ class OpenAIAdapter(ModelAdapter):
             kwargs["tools"] = request.tools
             kwargs["tool_choice"] = "auto"
         if request.output_schema:
-            kwargs["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "structured_output",
-                    "schema": request.output_schema,
-                    "strict": True,
-                },
-            }
+            if self._supports_json_schema:
+                # Full structured-output mode — OpenAI validates schema server-side.
+                kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "structured_output",
+                        "schema": request.output_schema,
+                        "strict": True,
+                    },
+                }
+            else:
+                # Fallback for providers that support json_object but not
+                # json_schema (e.g. DeepSeek, most local models).  The model
+                # must still return valid JSON; we parse it client-side below.
+                kwargs["response_format"] = {"type": "json_object"}
 
         try:
             resp = await self._client.chat.completions.create(**kwargs)

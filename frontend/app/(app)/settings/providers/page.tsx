@@ -263,9 +263,11 @@ export default function ProvidersPage() {
                   onChange={(e) => setForm({ ...form, secret_ref: e.target.value })}
                 />
                 <p className="text-xs text-gray-400 mt-1.5 leading-relaxed">
-                  Prefix with{" "}
+                  Paste your API key directly, or prefix with{" "}
                   <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs font-mono">env:</code>
-                  {" "}to read from an environment variable instead of storing the key directly.
+                  {" "}(e.g.{" "}
+                  <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs font-mono">env:DEEPSEEK_API_KEY</code>
+                  {") "}to read from an environment variable at runtime.
                 </p>
               </div>
 

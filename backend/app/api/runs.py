@@ -57,6 +57,7 @@ class RunResponse(BaseModel):
     attachments: list[dict] = []
     status: str
     current_phase: str | None
+    error_message: str | None = None
     created_at: datetime
     completed_at: datetime | None
 
@@ -73,6 +74,24 @@ class TaskResponse(BaseModel):
     assigned_agent_id: uuid.UUID | None
     expires_at: datetime | None
     created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class TaskOutputResponse(BaseModel):
+    task_id: uuid.UUID
+    task_title: str
+    task_objective: str
+    task_status: str
+    task_sequence_order: int
+    output_id: uuid.UUID | None = None
+    output: dict | None = None
+    confidence: float | None = None
+    output_status: str | None = None
+    deviation_flags: list = []
+    model_name_used: str | None = None
+    output_created_at: datetime | None = None
 
     class Config:
         from_attributes = True
@@ -323,6 +342,48 @@ async def list_run_tasks(run_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         select(Task).where(Task.run_id == run_id).order_by(Task.sequence_order)
     )
     return list(result.scalars().all())
+
+
+@router.get("/api/runs/{run_id}/outputs", response_model=list[TaskOutputResponse])
+async def list_run_outputs(run_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Return each task's latest non-superseded output for a run."""
+    from app.models.agent_output import AgentOutput
+
+    tasks_result = await db.execute(
+        select(Task).where(Task.run_id == run_id).order_by(Task.sequence_order)
+    )
+    tasks = tasks_result.scalars().all()
+
+    rows: list[TaskOutputResponse] = []
+    for task in tasks:
+        output_result = await db.execute(
+            select(AgentOutput)
+            .where(AgentOutput.task_id == task.id, AgentOutput.status != "superseded")
+            .order_by(AgentOutput.created_at.desc())
+            .limit(1)
+        )
+        output = output_result.scalar_one_or_none()
+        rows.append(
+            TaskOutputResponse(
+                task_id=task.id,
+                task_title=task.title,
+                task_objective=task.objective,
+                task_status=task.status,
+                task_sequence_order=task.sequence_order,
+                output_id=output.id if output else None,
+                output=output.output if output else None,
+                confidence=(
+                    float(output.confidence)
+                    if output and output.confidence is not None
+                    else None
+                ),
+                output_status=output.status if output else None,
+                deviation_flags=output.deviation_flags if output else [],
+                model_name_used=output.model_name_used if output else None,
+                output_created_at=output.created_at if output else None,
+            )
+        )
+    return rows
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
