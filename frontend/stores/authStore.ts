@@ -9,9 +9,9 @@ import { auth, type User } from "@/lib/api";
 function _persistToken(token: string) {
   if (typeof window === "undefined") return;
   localStorage.setItem("access_token", token);
-  // SameSite=Lax, no HttpOnly (must be readable by JS for SSR rewrites)
-  const maxAge = 24 * 60 * 60; // 24h — matches JWT access token expiry
-  document.cookie = `agentos_session=1; path=/; max-age=${maxAge}; SameSite=Lax`;
+  // 7-day cookie — longer than the JWT itself so a valid token in localStorage
+  // is never blocked by an expired cookie on page refresh.
+  document.cookie = `agentos_session=1; path=/; max-age=${7 * 24 * 60 * 60}; SameSite=Lax`;
 }
 
 function _clearToken() {
@@ -60,6 +60,9 @@ export const useAuthStore = create<AuthState>()(
       fetchMe: async () => {
         try {
           const user = await auth.me();
+          // Refresh the cookie each time we confirm the token is valid
+          const token = get().accessToken;
+          if (token) _persistToken(token);
           set({ user, isAuthenticated: true });
         } catch {
           _clearToken();
@@ -73,6 +76,9 @@ export const useAuthStore = create<AuthState>()(
         accessToken: state.accessToken,
         isAuthenticated: state.isAuthenticated,
       }),
+      // Hydration detection is handled by useAuthStore.persist.hasHydrated()
+      // and useAuthStore.persist.onFinishHydration() in layout.tsx — no custom
+      // flag needed here.
     }
   )
 );

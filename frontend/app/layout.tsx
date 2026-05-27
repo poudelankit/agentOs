@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { Toaster } from "sonner";
 
-const inter = Inter({ subsets: ["latin"] });
+// next/font/google fetches fonts at build time and fails in Docker (no internet).
+// Font is applied via globals.css using Tailwind's font-sans system-font stack.
 
 export const metadata: Metadata = {
   title: "AgentOS — Multi-Agent Orchestration Platform",
@@ -19,7 +19,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="h-full">
-      <body className={`${inter.className} h-full bg-background text-foreground`}>
+      <body className="h-full bg-background text-foreground">
         <QueryProvider>
           {children}
           <Toaster position="top-right" richColors />

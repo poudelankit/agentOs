@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
@@ -15,30 +15,69 @@ const NAV_ITEMS = [
   { href: "/settings/providers", label: "Providers", icon: Database },
 ];
 
+/**
+ * Reliable hydration check for Zustand v5 persist.
+ *
+ * IMPORTANT: persist.hasHydrated() / persist.onFinishHydration() are
+ * client-only — they throw/are undefined during SSR/prerender.
+ * All access is therefore inside useEffect, which never runs on the server.
+ *
+ * Flow on login  : store already hydrated before layout mounts → effect sees
+ *                  hasHydrated()=true immediately → setHydrated(true).
+ * Flow on refresh: layout mounts with hydrated=false → brief loading screen →
+ *                  onFinishHydration fires → setHydrated(true) → app renders.
+ */
+function useStoreHydration(): boolean {
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    // Already done (normal login flow: login page initialised the store first)
+    if (useAuthStore.persist.hasHydrated()) {
+      setHydrated(true);
+      return;
+    }
+    // Page-refresh flow: subscribe and wait for localStorage read to finish
+    const unsub = useAuthStore.persist.onFinishHydration(() => setHydrated(true));
+    return unsub;
+  }, []);
+
+  return hydrated;
+}
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, isAuthenticated, logout, fetchMe } = useAuthStore();
+  const hydrated = useStoreHydration();
 
-  // Hydrate user on mount if token exists but user isn't loaded yet
   useEffect(() => {
+    if (!hydrated) return;
     if (isAuthenticated && !user) {
       fetchMe();
-    }
-    if (!isAuthenticated) {
+    } else if (!isAuthenticated) {
       router.replace("/login");
     }
-  }, [isAuthenticated, user, fetchMe, router]);
+  }, [hydrated, isAuthenticated, user, fetchMe, router]);
 
   const handleLogout = () => {
     logout();
     router.push("/login");
   };
 
+  // Still reading localStorage — brief neutral screen, no flash to login.
+  if (!hydrated) {
+    return (
+      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
+        <div className="text-gray-500 text-sm">Loading…</div>
+      </div>
+    );
+  }
+
+  // Hydrated but not authenticated — useEffect will redirect.
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-gray-400 text-sm">Redirecting…</div>
+      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
+        <div className="text-gray-500 text-sm">Redirecting…</div>
       </div>
     );
   }
