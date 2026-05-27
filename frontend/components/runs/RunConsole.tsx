@@ -5,9 +5,10 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   X, Play, Pause, Square, Zap, CheckCircle2, XCircle,
   Clock, AlertTriangle, ChevronDown, ChevronRight,
-  Loader2, Terminal, MessageSquare, Bot,
+  Loader2, Terminal, MessageSquare,
   Brain, Cpu, ListChecks, BarChart2, AlertCircle,
-  FileText, Lightbulb, ShieldAlert, Info,
+  FileText, Lightbulb, ShieldAlert, Info, Bot,
+  User, ArrowRight, Workflow,
 } from "lucide-react";
 import {
   runs, hitl,
@@ -22,49 +23,49 @@ interface RunConsoleProps {
   onClose: () => void;
 }
 
-// ── Event registry ────────────────────────────────────────────────────────────
+// ── Event icons for timeline tab ──────────────────────────────────────────────
 
 const EVENT_ICONS: Record<string, React.ReactNode> = {
-  "run.created":         <Play className="h-3.5 w-3.5 text-blue-500" />,
-  "run.phase_changed":   <Loader2 className="h-3.5 w-3.5 text-purple-500 animate-spin" />,
-  "run.planning_started":<Loader2 className="h-3.5 w-3.5 text-purple-500 animate-spin" />,
-  "run.plan_ready":      <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
-  "plan.created":        <ListChecks className="h-3.5 w-3.5 text-blue-500" />,
-  "agent.working":       <Brain className="h-3.5 w-3.5 text-violet-500 animate-pulse" />,
-  "task.started":        <Bot className="h-3.5 w-3.5 text-blue-500" />,
-  "task.output_ready":   <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
-  "task.failed":         <XCircle className="h-3.5 w-3.5 text-red-500" />,
-  "hitl.requested":      <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />,
-  "hitl.resolved":       <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
+  "run.created":              <Play className="h-3.5 w-3.5 text-blue-500" />,
+  "run.phase_changed":        <Loader2 className="h-3.5 w-3.5 text-purple-500 animate-spin" />,
+  "run.planning_started":     <Loader2 className="h-3.5 w-3.5 text-purple-500 animate-spin" />,
+  "plan.created":             <ListChecks className="h-3.5 w-3.5 text-blue-500" />,
+  "supervisor.planning":      <Brain className="h-3.5 w-3.5 text-purple-500 animate-pulse" />,
+  "supervisor.plan_ready":    <ListChecks className="h-3.5 w-3.5 text-purple-500" />,
+  "task.assigned":            <ArrowRight className="h-3.5 w-3.5 text-gray-500" />,
+  "agent.prompt_sent":        <Bot className="h-3.5 w-3.5 text-blue-400" />,
+  "agent.response_received":  <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
+  "agent.working":            <Brain className="h-3.5 w-3.5 text-violet-500 animate-pulse" />,
+  "task.started":             <Bot className="h-3.5 w-3.5 text-blue-500" />,
+  "task.output_ready":        <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
+  "task.failed":              <XCircle className="h-3.5 w-3.5 text-red-500" />,
+  "hitl.requested":           <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />,
+  "hitl.resolved":            <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
   "human_interrupt.received": <MessageSquare className="h-3.5 w-3.5 text-amber-500" />,
-  "run.completed":       <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
-  "run.failed":          <XCircle className="h-3.5 w-3.5 text-red-500" />,
-  "run.paused":          <Pause className="h-3.5 w-3.5 text-amber-500" />,
-  "run.paused_by_human": <Pause className="h-3.5 w-3.5 text-amber-500" />,
-  "run.interrupted":     <AlertTriangle className="h-3.5 w-3.5 text-orange-500" />,
-  "run.cancelled":       <Square className="h-3.5 w-3.5 text-gray-400" />,
+  "run.completed":            <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
+  "run.failed":               <XCircle className="h-3.5 w-3.5 text-red-500" />,
+  "run.paused":               <Pause className="h-3.5 w-3.5 text-amber-500" />,
+  "run.paused_by_human":      <Pause className="h-3.5 w-3.5 text-amber-500" />,
+  "run.interrupted":          <AlertTriangle className="h-3.5 w-3.5 text-orange-500" />,
+  "run.cancelled":            <Square className="h-3.5 w-3.5 text-gray-400" />,
 };
 
 function eventLabel(type: string): string {
-  return type
-    .replace(/\./g, " › ")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return type.replace(/\./g, " › ").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function taskStatusIcon(status: string) {
   switch (status) {
-    case "running":      return <Loader2 className="h-4 w-4 text-blue-500 animate-spin" />;
+    case "running":       return <Loader2 className="h-4 w-4 text-blue-500 animate-spin" />;
     case "output_ready":
-    case "approved":     return <CheckCircle2 className="h-4 w-4 text-green-500" />;
+    case "approved":      return <CheckCircle2 className="h-4 w-4 text-green-500" />;
     case "failed":
-    case "rejected":     return <XCircle className="h-4 w-4 text-red-500" />;
-    case "under_review": return <Clock className="h-4 w-4 text-purple-500" />;
-    default:             return <Clock className="h-4 w-4 text-gray-400" />;
+    case "rejected":      return <XCircle className="h-4 w-4 text-red-500" />;
+    case "under_review":  return <Clock className="h-4 w-4 text-purple-500" />;
+    default:              return <Clock className="h-4 w-4 text-gray-400" />;
   }
 }
 
-// Confidence bar (0–1)
 function ConfidenceBar({ value }: { value: number }) {
   const pct = Math.round(value * 100);
   const color = pct >= 75 ? "bg-green-500" : pct >= 50 ? "bg-amber-500" : "bg-red-500";
@@ -73,23 +74,62 @@ function ConfidenceBar({ value }: { value: number }) {
       <div className="flex-1 h-1.5 bg-gray-200 rounded-full overflow-hidden">
         <div className={cn("h-full rounded-full", color)} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-[10px] text-gray-500 w-6 text-right">{pct}%</span>
+      <span className="text-[10px] text-gray-500 w-7 text-right">{pct}%</span>
     </div>
   );
 }
 
-// ── Main component ────────────────────────────────────────────────────────────
+// ── Conversation helpers ───────────────────────────────────────────────────────
+
+/** Which events appear in the Conversation tab */
+const CONVO_EVENTS = new Set([
+  "run.created",
+  "supervisor.planning",
+  "agent.prompt_sent",
+  "supervisor.plan_ready",
+  "task.assigned",
+  "agent.response_received",
+  "task.output_ready",
+  "task.failed",
+  "run.completed",
+  "run.failed",
+  "run.cancelled",
+  "human_interrupt.received",
+]);
+
+type AgentRole = "super" | "worker" | "reviewer" | "system" | "user";
+
+function roleFromEvent(evt: RunEvent): AgentRole {
+  if (evt.event_type === "run.created") return "user";
+  if (evt.event_type.startsWith("supervisor")) return "super";
+  if (evt.actor_type === "service" || evt.actor_id === "orchestrator") return "system";
+  const role = (evt.payload?.agent_role as string | undefined) ?? "";
+  if (role === "super") return "super";
+  if (role === "reviewer") return "reviewer";
+  return "worker";
+}
+
+const ROLE_STYLES: Record<AgentRole, { bubble: string; label: string; icon: React.ReactNode; dot: string }> = {
+  user:     { bubble: "bg-blue-600 text-white ml-auto",              label: "You",       icon: <User className="h-4 w-4" />,   dot: "bg-blue-600" },
+  super:    { bubble: "bg-purple-50 border border-purple-200 text-purple-900", label: "Supervisor", icon: <Brain className="h-4 w-4 text-purple-600" />, dot: "bg-purple-500" },
+  worker:   { bubble: "bg-blue-50  border border-blue-200  text-blue-900",   label: "Worker",     icon: <Bot className="h-4 w-4 text-blue-600" />,    dot: "bg-blue-500" },
+  reviewer: { bubble: "bg-amber-50 border border-amber-200 text-amber-900",  label: "Reviewer",   icon: <ShieldAlert className="h-4 w-4 text-amber-600" />, dot: "bg-amber-500" },
+  system:   { bubble: "bg-gray-100 border border-gray-200  text-gray-700",   label: "System",     icon: <Workflow className="h-4 w-4 text-gray-500" />, dot: "bg-gray-400" },
+};
+
+// ── Main component ─────────────────────────────────────────────────────────────
 
 export function RunConsole({ runId, onClose }: RunConsoleProps) {
   const qc = useQueryClient();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const convoBottomRef = useRef<HTMLDivElement>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [isStreaming, setIsStreaming] = useState(true);
   const [expandedEvents, setExpandedEvents] = useState<Set<string>>(new Set());
   const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set());
   const [interruptMsg, setInterruptMsg] = useState("");
   const [showInterrupt, setShowInterrupt] = useState(false);
-  const [activeTab, setActiveTab] = useState<"timeline" | "results">("timeline");
+  const [activeTab, setActiveTab] = useState<"conversation" | "timeline" | "results">("conversation");
   const lastSeqRef = useRef(0);
 
   const { data: run } = useQuery({
@@ -110,13 +150,9 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
     refetchInterval: 8_000,
   });
 
-  // Map outputs by task_id for O(1) lookup
   const outputsByTask = useCallback((): Record<string, TaskOutput> => {
     if (!outputs) return {};
-    return outputs.reduce<Record<string, TaskOutput>>((acc, o) => {
-      acc[o.task_id] = o;
-      return acc;
-    }, {});
+    return outputs.reduce<Record<string, TaskOutput>>((acc, o) => { acc[o.task_id] = o; return acc; }, {});
   }, [outputs]);
 
   const { data: pendingHitl } = useQuery({
@@ -136,39 +172,36 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
     }).catch(() => {});
   }, [runId]);
 
-  // Subscribe to live SSE stream
+  // Subscribe to live SSE
   useEffect(() => {
     if (!isStreaming) return;
-    const unsub = createRunStream(
-      runId,
-      (eventType, data) => {
-        if (eventType === "run.completed" || eventType === "run.failed") {
-          setIsStreaming(false);
-          qc.invalidateQueries({ queryKey: ["run", runId] });
-          qc.invalidateQueries({ queryKey: ["run-tasks", runId] });
-          qc.invalidateQueries({ queryKey: ["run-outputs", runId] });
-        }
-        if (eventType === "task.output_ready") {
-          qc.invalidateQueries({ queryKey: ["run-outputs", runId] });
-          qc.invalidateQueries({ queryKey: ["run-tasks", runId] });
-        }
-        const evt = data as RunEvent;
-        if (evt?.id) {
-          setEvents((prev) => {
-            if (prev.some((e) => e.id === evt.id)) return prev;
-            return [...prev, evt];
-          });
-          lastSeqRef.current = evt.sequence ?? lastSeqRef.current;
-        }
-      },
-      lastSeqRef.current
-    );
+    const unsub = createRunStream(runId, (eventType, data) => {
+      if (eventType === "run.completed" || eventType === "run.failed") {
+        setIsStreaming(false);
+        qc.invalidateQueries({ queryKey: ["run", runId] });
+        qc.invalidateQueries({ queryKey: ["run-tasks", runId] });
+        qc.invalidateQueries({ queryKey: ["run-outputs", runId] });
+      }
+      if (eventType === "task.output_ready") {
+        qc.invalidateQueries({ queryKey: ["run-outputs", runId] });
+        qc.invalidateQueries({ queryKey: ["run-tasks", runId] });
+      }
+      const evt = data as RunEvent;
+      if (evt?.id) {
+        setEvents((prev) => {
+          if (prev.some((e) => e.id === evt.id)) return prev;
+          return [...prev, evt];
+        });
+        lastSeqRef.current = evt.sequence ?? lastSeqRef.current;
+      }
+    }, lastSeqRef.current);
     return unsub;
   }, [runId, isStreaming, qc]);
 
-  // Auto-scroll to bottom (only in timeline tab)
+  // Auto-scroll
   useEffect(() => {
-    if (activeTab === "timeline") bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (activeTab === "timeline")      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (activeTab === "conversation")  convoBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [events, activeTab]);
 
   const pauseRun  = useMutation({ mutationFn: () => runs.pause(runId),  onSuccess: () => { qc.invalidateQueries({ queryKey: ["run", runId] }); toast.success("Run paused");    }, onError: () => toast.error("Failed to pause") });
@@ -184,33 +217,28 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
   const approveHitl = useMutation({ mutationFn: (id: string) => hitl.approve(id), onSuccess: () => { qc.invalidateQueries({ queryKey: ["run-hitl", runId] }); toast.success("Approved"); } });
   const rejectHitl  = useMutation({ mutationFn: (id: string) => hitl.reject(id),  onSuccess: () => { qc.invalidateQueries({ queryKey: ["run-hitl", runId] }); toast.success("Rejected"); } });
 
-  const toggleEvent = useCallback((id: string) => {
-    setExpandedEvents((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  }, []);
-  const toggleTask = useCallback((id: string) => {
-    setExpandedTasks((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  }, []);
+  const toggleEvent = useCallback((id: string) => { setExpandedEvents((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; }); }, []);
+  const toggleTask  = useCallback((id: string) => { setExpandedTasks ((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; }); }, []);
 
   const ACTIVE_STATUSES   = ["created","planning","plan_review","task_assignment","agent_execution","review","decision_pending","approved","memory_commit"];
   const PAUSABLE_STATUSES = ["planning","agent_execution","review"];
-  const isTerminal   = run?.status ? ["completed","failed","cancelled","archived","interrupted"].includes(run.status) : false;
-  const isActive     = run?.status ? ACTIVE_STATUSES.includes(run.status) : false;
-  const isPausable   = run?.status ? PAUSABLE_STATUSES.includes(run.status) : false;
-  const isPaused     = run?.status === "paused_by_human";
-  const isFailed     = run?.status === "failed" || run?.status === "interrupted";
+  const isTerminal  = run?.status ? ["completed","failed","cancelled","archived","interrupted"].includes(run.status) : false;
+  const isActive    = run?.status ? ACTIVE_STATUSES.includes(run.status) : false;
+  const isPausable  = run?.status ? PAUSABLE_STATUSES.includes(run.status) : false;
+  const isPaused    = run?.status === "paused_by_human";
+  const isFailed    = run?.status === "failed" || run?.status === "interrupted";
   const hasCancelableStatus = isActive || isPaused;
   const hasFailedTasks = tasks?.some((t) => t.status === "failed" || t.status === "rejected");
 
   const outMap = outputsByTask();
   const completedOutputs = outputs?.filter((o) => o.output !== null) ?? [];
-
-  // Active agent (last task that is "running")
   const activeTask = tasks?.find((t) => t.status === "running");
+  const convoEvents = events.filter((e) => CONVO_EVENTS.has(e.event_type));
 
   return (
     <div className="bg-white border rounded-2xl shadow-lg overflow-hidden">
 
-      {/* ── Header ────────────────────────────────────────────────────────────── */}
+      {/* ── Header ──────────────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-5 py-3 bg-gray-900 text-white">
         <div className="flex items-center gap-3">
           <Terminal className="h-4 w-4 text-green-400" />
@@ -222,13 +250,10 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
                   {run.status.replace(/_/g, " ")}
                 </span>
               )}
-              {run?.current_phase && (
-                <span className="text-xs text-gray-400">Phase: {run.current_phase}</span>
-              )}
+              {run?.current_phase && <span className="text-xs text-gray-400">Phase: {run.current_phase}</span>}
               {isStreaming && isActive && (
                 <span className="flex items-center gap-1 text-xs text-green-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
-                  Live
+                  <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" /> Live
                 </span>
               )}
             </div>
@@ -267,7 +292,7 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
         </div>
       </div>
 
-      {/* ── Active agent banner ────────────────────────────────────────────────── */}
+      {/* ── Active agent banner ─────────────────────────────────────────────── */}
       {isActive && activeTask && (
         <div className="bg-violet-950 border-b border-violet-800 px-5 py-2 flex items-center gap-2">
           <Brain className="h-3.5 w-3.5 text-violet-400 animate-pulse shrink-0" />
@@ -277,23 +302,21 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
         </div>
       )}
 
-      {/* ── Failure banner ─────────────────────────────────────────────────────── */}
+      {/* ── Failure banner ──────────────────────────────────────────────────── */}
       {isFailed && (
         <div className="bg-red-950 border-b border-red-800 px-5 py-3 flex items-start justify-between gap-3">
           <div className="flex items-start gap-2">
             <XCircle className="h-4 w-4 text-red-400 mt-0.5 shrink-0" />
             <div>
               <p className="text-sm font-semibold text-red-300">Run {run?.status === "interrupted" ? "interrupted" : "failed"}</p>
-              <p className="text-xs text-red-400 mt-0.5">Review the events above to see what went wrong.</p>
+              <p className="text-xs text-red-400 mt-0.5">Review the conversation or timeline to see what went wrong.</p>
             </div>
           </div>
-          <button onClick={onClose} className="shrink-0 px-3 py-1 rounded border border-red-700 text-red-300 text-xs hover:bg-red-900 transition">
-            Dismiss
-          </button>
+          <button onClick={onClose} className="shrink-0 px-3 py-1 rounded border border-red-700 text-red-300 text-xs hover:bg-red-900 transition">Dismiss</button>
         </div>
       )}
 
-      {/* ── Warning: task failed while run active ─────────────────────────────── */}
+      {/* ── Task-failed warning ─────────────────────────────────────────────── */}
       {isActive && hasFailedTasks && (
         <div className="bg-orange-950 border-b border-orange-800 px-5 py-3 flex items-start justify-between gap-3">
           <div className="flex items-start gap-2">
@@ -307,7 +330,7 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
         </div>
       )}
 
-      {/* ── Interrupt input ─────────────────────────────────────────────────────── */}
+      {/* ── Interrupt input ─────────────────────────────────────────────────── */}
       {showInterrupt && (
         <div className="bg-amber-50 border-b border-amber-200 px-5 py-3 flex gap-3">
           <MessageSquare className="h-4 w-4 text-amber-600 mt-2 shrink-0" />
@@ -320,21 +343,16 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
             autoFocus
           />
           <button onClick={() => sendInterrupt.mutate()} disabled={!interruptMsg || sendInterrupt.isPending}
-            className="px-4 py-2 bg-amber-600 text-white rounded-lg text-sm hover:bg-amber-700 disabled:opacity-50 transition">
-            Send
-          </button>
-          <button onClick={() => setShowInterrupt(false)} className="px-3 py-2 text-sm text-gray-500 hover:text-gray-700">
-            Cancel
-          </button>
+            className="px-4 py-2 bg-amber-600 text-white rounded-lg text-sm hover:bg-amber-700 disabled:opacity-50 transition">Send</button>
+          <button onClick={() => setShowInterrupt(false)} className="px-3 py-2 text-sm text-gray-500 hover:text-gray-700">Cancel</button>
         </div>
       )}
 
-      {/* ── HITL pending approvals ─────────────────────────────────────────────── */}
+      {/* ── HITL pending ────────────────────────────────────────────────────── */}
       {(pendingHitl?.length ?? 0) > 0 && (
         <div className="border-b bg-amber-50 px-5 py-3">
           <p className="text-xs font-semibold text-amber-800 mb-2 flex items-center gap-1.5">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Waiting for your approval ({pendingHitl!.length})
+            <AlertTriangle className="h-3.5 w-3.5" /> Waiting for your approval ({pendingHitl!.length})
           </p>
           <div className="space-y-2">
             {pendingHitl!.map((h) => (
@@ -342,7 +360,7 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium capitalize">{h.request_type.replace(/_/g, " ")}</p>
                   <p className="text-sm text-gray-600 mt-0.5 line-clamp-2">{h.prompt}</p>
-                  <p className="text-xs text-gray-400 mt-1">Expires {formatRelativeTime(h.expires_at)} · If no action: {h.timeout_action}</p>
+                  <p className="text-xs text-gray-400 mt-1">Expires {formatRelativeTime(h.expires_at)} · {h.timeout_action}</p>
                 </div>
                 <div className="flex flex-col gap-1.5 shrink-0">
                   <button onClick={() => approveHitl.mutate(h.id)} disabled={approveHitl.isPending}
@@ -356,31 +374,59 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
         </div>
       )}
 
-      {/* ── Tab bar ─────────────────────────────────────────────────────────────── */}
+      {/* ── Tab bar ─────────────────────────────────────────────────────────── */}
       <div className="flex border-b bg-gray-50">
-        {(["timeline", "results"] as const).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
+        {(["conversation", "timeline", "results"] as const).map((tab) => (
+          <button key={tab} onClick={() => setActiveTab(tab)}
             className={cn(
-              "flex items-center gap-1.5 px-5 py-2.5 text-xs font-medium border-b-2 transition",
+              "flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium border-b-2 transition",
               activeTab === tab
                 ? "border-blue-500 text-blue-600 bg-white"
                 : "border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100"
-            )}
-          >
-            {tab === "timeline" ? <Terminal className="h-3.5 w-3.5" /> : <ListChecks className="h-3.5 w-3.5" />}
-            {tab === "timeline" ? "Event Timeline" : `Results${completedOutputs.length > 0 ? ` (${completedOutputs.length})` : ""}`}
+            )}>
+            {tab === "conversation" && <Workflow className="h-3.5 w-3.5" />}
+            {tab === "timeline"     && <Terminal className="h-3.5 w-3.5" />}
+            {tab === "results"      && <ListChecks className="h-3.5 w-3.5" />}
+            {tab === "conversation" ? "Conversation" : tab === "timeline" ? "Timeline" : `Results${completedOutputs.length > 0 ? ` (${completedOutputs.length})` : ""}`}
           </button>
         ))}
       </div>
 
-      {/* ── Body ─────────────────────────────────────────────────────────────────── */}
-      <div className="flex" style={{ height: "420px" }}>
+      {/* ── Body ────────────────────────────────────────────────────────────── */}
+      <div style={{ height: "480px" }} className="overflow-hidden">
 
-        {/* ── Timeline tab ──────────────────────────────────────────────────────── */}
+        {/* ── CONVERSATION TAB ──────────────────────────────────────────────── */}
+        {activeTab === "conversation" && (
+          <div className="h-full overflow-y-auto px-4 py-4 space-y-3">
+            {convoEvents.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-400 text-sm">
+                {isStreaming
+                  ? <div className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Waiting for agent activity…</div>
+                  : "No conversation recorded"}
+              </div>
+            ) : (
+              convoEvents.map((evt) => (
+                <ConversationBubble
+                  key={evt.id}
+                  evt={evt}
+                  expanded={expandedEvents.has(evt.id)}
+                  onToggle={() => toggleEvent(evt.id)}
+                  run={run}
+                />
+              ))
+            )}
+            {isActive && isStreaming && (
+              <div className="flex items-center gap-2 text-xs text-gray-400 px-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Agents are working…
+              </div>
+            )}
+            <div ref={convoBottomRef} />
+          </div>
+        )}
+
+        {/* ── TIMELINE TAB ──────────────────────────────────────────────────── */}
         {activeTab === "timeline" && (
-          <>
+          <div className="flex h-full">
             <div className="flex-1 overflow-y-auto px-5 py-4 font-mono text-xs">
               {events.length === 0 ? (
                 <div className="flex items-center justify-center h-full text-gray-400">
@@ -392,15 +438,17 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
                 events.map((evt) => {
                   const isExpanded = expandedEvents.has(evt.id);
                   const hasPayload = Object.keys(evt.payload).length > 0;
-                  const isAgentWorking = evt.event_type === "agent.working";
-
                   return (
                     <div key={evt.id} className="timeline-item mb-1.5">
                       <div
                         className={cn(
                           "flex items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-gray-50 cursor-pointer transition",
                           evt.event_type.includes("failed")    && "bg-red-50 hover:bg-red-50",
-                          isAgentWorking                       && "bg-violet-50 hover:bg-violet-50",
+                          evt.event_type === "agent.working"   && "bg-violet-50 hover:bg-violet-50",
+                          evt.event_type === "agent.prompt_sent" && "bg-blue-50 hover:bg-blue-50",
+                          evt.event_type === "agent.response_received" && "bg-green-50 hover:bg-green-50",
+                          evt.event_type === "supervisor.planning" && "bg-purple-50 hover:bg-purple-50",
+                          evt.event_type === "supervisor.plan_ready" && "bg-purple-50 hover:bg-purple-50",
                           evt.event_type === "task.output_ready" && "bg-green-50 hover:bg-green-50",
                         )}
                         onClick={() => hasPayload && toggleEvent(evt.id)}
@@ -412,38 +460,17 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
                         <div className="flex-1 min-w-0">
                           <span className={cn(
                             "font-semibold",
-                            evt.event_type.includes("failed")      ? "text-red-700" :
-                            evt.event_type.includes("completed")   ? "text-green-700" :
-                            isAgentWorking                         ? "text-violet-700" :
-                            evt.event_type === "task.output_ready" ? "text-green-700" :
+                            evt.event_type.includes("failed")        ? "text-red-700" :
+                            evt.event_type.includes("completed")     ? "text-green-700" :
+                            evt.event_type.startsWith("supervisor")  ? "text-purple-700" :
+                            evt.event_type === "agent.response_received" ? "text-green-700" :
+                            evt.event_type === "agent.prompt_sent"   ? "text-blue-700" :
                             "text-gray-800"
                           )}>
                             {eventLabel(evt.event_type)}
                           </span>
-                          {/* Inline summary for key events */}
-                          {evt.event_type === "agent.working" && !!evt.payload?.message && (
-                            <span className="text-violet-600 ml-2 italic">{String(evt.payload.message)}</span>
-                          )}
-                          {evt.event_type === "task.output_ready" && !!evt.payload?.summary && (
-                            <span className="text-green-700 ml-2">{String(evt.payload.summary)}</span>
-                          )}
-                          {evt.event_type === "task.started" && !!evt.payload?.agent_name && (
-                            <span className="text-blue-600 ml-2">
-                              {String(evt.payload.agent_name)}
-                              {!!evt.payload?.model && <span className="text-gray-400 ml-1">({String(evt.payload.model)})</span>}
-                            </span>
-                          )}
-                          {evt.event_type === "plan.created" && !!evt.payload?.task_titles && (
-                            <span className="text-blue-600 ml-2">
-                              {(evt.payload.task_titles as string[]).slice(0, 3).join(", ")}
-                              {(evt.payload.task_titles as string[]).length > 3 && ` +${(evt.payload.task_titles as string[]).length - 3} more`}
-                            </span>
-                          )}
-                          {!["agent.working","task.output_ready","task.started","plan.created"].includes(evt.event_type) && !!evt.payload?.message && (
+                          {!!evt.payload?.message && (
                             <span className="text-gray-500 ml-2">{String(evt.payload.message)}</span>
-                          )}
-                          {!["agent.working","task.output_ready","task.started","plan.created"].includes(evt.event_type) && !evt.payload?.message && !!evt.payload?.title && (
-                            <span className="text-gray-500 ml-2">{String(evt.payload.title)}</span>
                           )}
                         </div>
                         <span className="text-gray-400 shrink-0">{formatRelativeTime(evt.created_at)}</span>
@@ -467,32 +494,23 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
               <div ref={bottomRef} />
             </div>
 
-            {/* Task board sidebar */}
+            {/* Task sidebar */}
             {tasks && tasks.length > 0 && (
-              <div className="w-72 border-l overflow-y-auto px-4 py-4 shrink-0">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
-                  Tasks ({tasks.length})
-                </p>
+              <div className="w-64 border-l overflow-y-auto px-3 py-4 shrink-0">
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Tasks ({tasks.length})</p>
                 <div className="space-y-2">
                   {tasks.map((task, i) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      index={i + 1}
-                      output={outMap[task.id] ?? null}
-                      expanded={expandedTasks.has(task.id)}
-                      onToggle={() => toggleTask(task.id)}
-                    />
+                    <TaskCard key={task.id} task={task} index={i + 1} output={outMap[task.id] ?? null} expanded={expandedTasks.has(task.id)} onToggle={() => toggleTask(task.id)} />
                   ))}
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
 
-        {/* ── Results tab ─────────────────────────────────────────────────────────── */}
+        {/* ── RESULTS TAB ───────────────────────────────────────────────────── */}
         {activeTab === "results" && (
-          <div className="flex-1 overflow-y-auto px-5 py-4">
+          <div className="h-full overflow-y-auto px-5 py-4">
             {!outputs || outputs.length === 0 ? (
               <div className="flex items-center justify-center h-full text-gray-400 text-sm">
                 {isActive
@@ -501,17 +519,14 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
               </div>
             ) : (
               <div className="space-y-4">
-                {outputs.map((out, i) => (
-                  <TaskResultCard key={out.task_id} output={out} index={i + 1} />
-                ))}
+                {outputs.map((out, i) => <TaskResultCard key={out.task_id} output={out} index={i + 1} />)}
               </div>
             )}
           </div>
         )}
-
       </div>
 
-      {/* ── Footer ─────────────────────────────────────────────────────────────── */}
+      {/* ── Footer ──────────────────────────────────────────────────────────── */}
       <div className="border-t px-5 py-2 flex items-center justify-between bg-gray-50">
         <p className="text-xs text-gray-400">
           {events.length} event{events.length !== 1 ? "s" : ""}
@@ -526,67 +541,416 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
   );
 }
 
-// ── TaskCard (sidebar) ────────────────────────────────────────────────────────
+// ── ConversationBubble ────────────────────────────────────────────────────────
 
-interface TaskCardProps {
-  task: Task;
-  index: number;
-  output: TaskOutput | null;
+interface BubbleProps {
+  evt: RunEvent;
   expanded: boolean;
   onToggle: () => void;
+  run?: { user_request?: string } | null;
 }
 
-function TaskCard({ task, index, output, expanded, onToggle }: TaskCardProps) {
+function ConversationBubble({ evt, expanded, onToggle, run }: BubbleProps) {
+  const role = roleFromEvent(evt);
+  const style = ROLE_STYLES[role];
+  const p = evt.payload;
+
+  // ── System divider (task.assigned, run.completed, run.failed, etc.) ──────
+  if (role === "system" || evt.event_type === "task.assigned") {
+    return (
+      <div className="flex items-center gap-2 my-1">
+        <div className="flex-1 border-t border-gray-200" />
+        <div className="flex items-center gap-1.5 shrink-0 bg-gray-100 border border-gray-200 rounded-full px-3 py-1">
+          {evt.event_type === "task.assigned" ? (
+            <>
+              <ArrowRight className="h-3 w-3 text-gray-500" />
+              <span className="text-xs text-gray-600">
+                <span className="font-semibold">{String(p?.task_title ?? "Task")}</span>
+                {" → "}
+                <span className="font-semibold text-blue-600">{String(p?.agent_name ?? "Agent")}</span>
+                {p?.agent_role ? <span className="text-gray-400 ml-1">({String(p.agent_role)})</span> : null}
+                {p?.priority ? <span className="ml-1 text-gray-400">· {String(p.priority)}</span> : null}
+              </span>
+            </>
+          ) : evt.event_type === "run.completed" ? (
+            <>
+              <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
+              <span className="text-xs text-green-700 font-medium">{String(p?.message ?? "Run completed")}</span>
+            </>
+          ) : evt.event_type === "run.failed" ? (
+            <>
+              <XCircle className="h-3.5 w-3.5 text-red-500" />
+              <span className="text-xs text-red-700 font-medium">{String(p?.message ?? "Run failed")}</span>
+            </>
+          ) : evt.event_type === "run.cancelled" ? (
+            <>
+              <Square className="h-3 w-3 text-gray-400" />
+              <span className="text-xs text-gray-600">Run cancelled</span>
+            </>
+          ) : (
+            <>
+              {style.icon}
+              <span className="text-xs text-gray-600">{String(p?.message ?? eventLabel(evt.event_type))}</span>
+            </>
+          )}
+        </div>
+        <div className="flex-1 border-t border-gray-200" />
+      </div>
+    );
+  }
+
+  // ── User request ─────────────────────────────────────────────────────────
+  if (evt.event_type === "run.created") {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[78%]">
+          <div className="flex items-center justify-end gap-1.5 mb-1">
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+            <span className="text-xs font-semibold text-blue-600">You</span>
+          </div>
+          <div className="bg-blue-600 text-white rounded-2xl rounded-tr-sm px-4 py-3 text-sm">
+            {run?.user_request ?? String(p?.user_request ?? "Request sent")}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Human interrupt ───────────────────────────────────────────────────────
+  if (evt.event_type === "human_interrupt.received") {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[78%]">
+          <div className="flex items-center justify-end gap-1.5 mb-1">
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+            <span className="text-xs font-semibold text-amber-600">You (interrupt)</span>
+          </div>
+          <div className="bg-amber-100 border border-amber-300 text-amber-900 rounded-2xl rounded-tr-sm px-4 py-3 text-sm">
+            <span className="font-medium">⚡ Interrupt: </span>{String(p?.message ?? "")}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Agent prompt_sent — collapsible prompt details ────────────────────────
+  if (evt.event_type === "agent.prompt_sent") {
+    const agentRole = String(p?.agent_role ?? "worker");
+    const s = agentRole === "super" ? ROLE_STYLES.super : agentRole === "reviewer" ? ROLE_STYLES.reviewer : ROLE_STYLES.worker;
+    return (
+      <div className="flex gap-2.5">
+        <div className={cn("h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-1", s.dot)}>
+          {s.icon}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Agent")}</span>
+            <span className="text-xs text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">{String(p?.model ?? "")}</span>
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <button
+            onClick={onToggle}
+            className={cn(
+              "w-full text-left rounded-xl border px-3.5 py-2.5 text-sm transition",
+              agentRole === "super"
+                ? "bg-purple-50 border-purple-200 hover:bg-purple-100"
+                : "bg-blue-50 border-blue-200 hover:bg-blue-100"
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className={cn("font-medium text-xs", agentRole === "super" ? "text-purple-700" : "text-blue-700")}>
+                📤 Sending prompt to {String(p?.model ?? "model")} for &ldquo;{String(p?.task_title ?? "task")}&rdquo;
+              </span>
+              {expanded ? <ChevronDown className="h-3.5 w-3.5 text-gray-400 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+            </div>
+            {expanded && (
+              <div className="mt-2.5 space-y-2">
+                {!!p?.system_prompt_preview && (
+                  <div>
+                    <p className="text-xs font-semibold text-gray-500 mb-1">System prompt (preview)</p>
+                    <pre className="bg-gray-900 text-purple-300 rounded-lg px-3 py-2 text-xs overflow-x-auto whitespace-pre-wrap break-words max-h-40">
+                      {String(p.system_prompt_preview)}
+                    </pre>
+                  </div>
+                )}
+                {!!p?.user_message_preview && (
+                  <div>
+                    <p className="text-xs font-semibold text-gray-500 mb-1">User message (preview)</p>
+                    <pre className="bg-gray-900 text-green-300 rounded-lg px-3 py-2 text-xs overflow-x-auto whitespace-pre-wrap break-words max-h-40">
+                      {String(p.user_message_preview)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Supervisor planning ────────────────────────────────────────────────────
+  if (evt.event_type === "supervisor.planning") {
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-purple-500 flex items-center justify-center shrink-0 mt-1">
+          <Brain className="h-4 w-4 text-white" />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Supervisor")}</span>
+            <span className="text-xs text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">supervisor</span>
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <div className="bg-purple-50 border border-purple-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-purple-900">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 text-purple-500 animate-spin shrink-0" />
+              <span>{String(p?.message ?? "Analyzing request…")}</span>
+            </div>
+            {!!p?.user_request && (
+              <div className="mt-2 bg-purple-100 rounded-lg px-3 py-2 text-xs text-purple-700 border border-purple-200">
+                <span className="font-semibold">Request: </span>{String(p.user_request)}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Supervisor plan ready ──────────────────────────────────────────────────
+  if (evt.event_type === "supervisor.plan_ready") {
+    const taskList = (p?.tasks as Array<{ title?: string; priority?: string; suggested_role?: string; objective?: string }> | undefined) ?? [];
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-purple-500 flex items-center justify-center shrink-0 mt-1">
+          <ListChecks className="h-4 w-4 text-white" />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Supervisor")}</span>
+            <span className="text-xs text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">plan ready</span>
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <div className="bg-purple-50 border border-purple-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm">
+            {!!p?.summary && (
+              <p className="text-purple-900 mb-3">{String(p.summary)}</p>
+            )}
+            <p className="text-xs font-semibold text-purple-700 mb-2">
+              Execution plan — {taskList.length} task{taskList.length !== 1 ? "s" : ""}:
+            </p>
+            <div className="space-y-2">
+              {taskList.map((t, i) => (
+                <div key={i} className="flex items-start gap-2 bg-white border border-purple-200 rounded-lg px-3 py-2">
+                  <span className="text-purple-400 font-mono text-xs shrink-0 mt-0.5">{i + 1}.</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold text-gray-800">{t.title ?? "Untitled"}</p>
+                    {t.objective && <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{t.objective}</p>}
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium",
+                      t.priority === "high" ? "bg-red-100 text-red-700" :
+                      t.priority === "medium" ? "bg-amber-100 text-amber-700" :
+                      "bg-gray-100 text-gray-600"
+                    )}>{t.priority ?? "medium"}</span>
+                    {t.suggested_role && (
+                      <span className="text-xs text-purple-600">{t.suggested_role}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Agent response received ────────────────────────────────────────────────
+  if (evt.event_type === "agent.response_received") {
+    const agentRole = String(p?.agent_role ?? "worker");
+    const s = agentRole === "super" ? ROLE_STYLES.super : agentRole === "reviewer" ? ROLE_STYLES.reviewer : ROLE_STYLES.worker;
+    const findings = (p?.findings as string[] | undefined) ?? [];
+    const recommendations = (p?.recommendations as string[] | undefined) ?? [];
+    const risks = (p?.risks as string[] | undefined) ?? [];
+    const deviations = (p?.deviation_flags as string[] | undefined) ?? [];
+    const confidence = p?.confidence as number | undefined;
+
+    return (
+      <div className="flex gap-2.5">
+        <div className={cn("h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-1", s.dot)}>
+          {s.icon}
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Agent")}</span>
+            <span className="text-xs text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">{String(p?.model ?? "")}</span>
+            {confidence !== undefined && (
+              <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium",
+                confidence >= 0.75 ? "bg-green-100 text-green-700" :
+                confidence >= 0.50 ? "bg-amber-100 text-amber-700" :
+                "bg-red-100 text-red-700"
+              )}>{Math.round(confidence * 100)}% confidence</span>
+            )}
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <button
+            onClick={onToggle}
+            className={cn(
+              "w-full text-left rounded-2xl rounded-tl-sm border px-4 py-3 text-sm transition",
+              agentRole === "super"
+                ? "bg-purple-50 border-purple-200 hover:bg-purple-100"
+                : agentRole === "reviewer"
+                ? "bg-amber-50 border-amber-200 hover:bg-amber-100"
+                : "bg-green-50 border-green-200 hover:bg-green-100"
+            )}
+          >
+            {/* Task title */}
+            <p className="text-xs font-semibold text-gray-500 mb-1.5">
+              ✅ Completed: &ldquo;{String(p?.task_title ?? "task")}&rdquo;
+            </p>
+
+            {/* Summary */}
+            {!!p?.summary && (
+              <p className={cn("text-sm leading-relaxed", agentRole === "super" ? "text-purple-900" : "text-gray-800")}>
+                {String(p.summary)}
+              </p>
+            )}
+
+            {/* Token usage */}
+            {(!!p?.token_input || !!p?.token_output) && (
+              <p className="text-xs text-gray-400 mt-1.5 flex items-center gap-1">
+                <Cpu className="h-3 w-3" />
+                {Number(p.token_input ?? 0).toLocaleString()} in + {Number(p.token_output ?? 0).toLocaleString()} out tokens
+                {!!p?.cost_estimate ? ` · $${Number(p.cost_estimate).toFixed(4)}` : ""}
+              </p>
+            )}
+
+            {/* Expandable details */}
+            {(findings.length > 0 || recommendations.length > 0 || risks.length > 0 || deviations.length > 0) && (
+              <div className="mt-2 flex items-center gap-1 text-xs text-gray-400">
+                {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                {expanded ? "Hide" : "Show"} details
+                {findings.length > 0 && <span className="ml-1 bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">{findings.length} findings</span>}
+                {recommendations.length > 0 && <span className="ml-1 bg-green-100 text-green-700 px-1.5 py-0.5 rounded">{recommendations.length} recs</span>}
+                {risks.length > 0 && <span className="ml-1 bg-red-100 text-red-700 px-1.5 py-0.5 rounded">{risks.length} risks</span>}
+              </div>
+            )}
+
+            {expanded && (
+              <div className="mt-3 space-y-3 border-t border-gray-200 pt-3">
+                {findings.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-blue-700 flex items-center gap-1 mb-1"><Lightbulb className="h-3.5 w-3.5" />Findings</p>
+                    <ul className="space-y-1">{findings.map((f, i) => <li key={i} className="text-xs text-gray-700 flex gap-1.5"><span className="text-blue-400 shrink-0">›</span>{f}</li>)}</ul>
+                  </div>
+                )}
+                {recommendations.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-green-700 flex items-center gap-1 mb-1"><CheckCircle2 className="h-3.5 w-3.5" />Recommendations</p>
+                    <ul className="space-y-1">{recommendations.map((r, i) => <li key={i} className="text-xs text-gray-700 flex gap-1.5"><span className="text-green-500 shrink-0">✓</span>{r}</li>)}</ul>
+                  </div>
+                )}
+                {risks.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-red-700 flex items-center gap-1 mb-1"><ShieldAlert className="h-3.5 w-3.5" />Risks</p>
+                    <ul className="space-y-1">{risks.map((r, i) => <li key={i} className="text-xs text-gray-700 flex gap-1.5"><span className="text-red-400 shrink-0">⚠</span>{r}</li>)}</ul>
+                  </div>
+                )}
+                {deviations.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-amber-700 flex items-center gap-1 mb-1"><AlertTriangle className="h-3.5 w-3.5" />Deviation flags</p>
+                    <ul className="space-y-1">{deviations.map((d, i) => <li key={i} className="text-xs text-amber-800 flex gap-1.5"><span className="shrink-0">!</span>{d}</li>)}</ul>
+                  </div>
+                )}
+                {(!!p?.needs_review || !!p?.needs_clarification) && (
+                  <div className="flex gap-2">
+                    {!!p?.needs_review && (
+                      <span className="flex items-center gap-1 text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded-full"><Info className="h-3 w-3" />Needs review</span>
+                    )}
+                    {!!p?.needs_clarification && (
+                      <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full"><MessageSquare className="h-3 w-3" />Needs clarification</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── task.output_ready confirmation ────────────────────────────────────────
+  if (evt.event_type === "task.output_ready") {
+    return (
+      <div className="flex items-center gap-2 px-2">
+        <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+        <p className="text-xs text-green-700">
+          <span className="font-semibold">{String(p?.task_title ?? "Task")}</span>
+          {" completed"}
+          {p?.confidence !== undefined && p?.confidence !== null && (
+            <span className="text-gray-400 ml-1">· {Math.round(Number(p.confidence) * 100)}% confidence</span>
+          )}
+        </p>
+        <span className="text-xs text-gray-400 ml-auto">{formatRelativeTime(evt.created_at)}</span>
+      </div>
+    );
+  }
+
+  // ── task.failed ───────────────────────────────────────────────────────────
+  if (evt.event_type === "task.failed") {
+    return (
+      <div className="flex items-start gap-2 px-2 py-1 bg-red-50 rounded-lg border border-red-200">
+        <XCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+        <div className="flex-1">
+          <p className="text-xs text-red-700 font-semibold">Task failed: {String(p?.task_title ?? "")}</p>
+          {!!p?.error && <p className="text-xs text-red-500 mt-0.5">{String(p.error)}</p>}
+        </div>
+        <span className="text-xs text-gray-400 shrink-0">{formatRelativeTime(evt.created_at)}</span>
+      </div>
+    );
+  }
+
+  // ── Fallback (shouldn't normally render in convo tab) ─────────────────────
+  return null;
+}
+
+// ── TaskCard (timeline sidebar) ───────────────────────────────────────────────
+
+function TaskCard({ task, index, output, expanded, onToggle }: {
+  task: Task; index: number; output: TaskOutput | null; expanded: boolean; onToggle: () => void;
+}) {
   const hasOutput = output?.output !== null;
   return (
     <div className={cn(
       "rounded-xl border text-xs transition",
-      task.status === "running"                               ? "border-blue-200 bg-blue-50" :
+      task.status === "running"                                ? "border-blue-200 bg-blue-50" :
       task.status === "approved" || task.status === "output_ready" ? "border-green-200 bg-green-50" :
-      task.status === "failed"   || task.status === "rejected"    ? "border-red-200 bg-red-50" :
+      task.status === "failed"   || task.status === "rejected"     ? "border-red-200 bg-red-50" :
       "border-gray-200 bg-white"
     )}>
-      {/* Header row */}
-      <div
-        className={cn("flex items-start gap-2 px-3 py-2.5 cursor-pointer", hasOutput && "hover:opacity-90")}
-        onClick={() => hasOutput && onToggle()}
-      >
+      <div className={cn("flex items-start gap-2 px-3 py-2.5 cursor-pointer", hasOutput && "hover:opacity-90")} onClick={() => hasOutput && onToggle()}>
         <span className="text-gray-400 font-mono shrink-0">{index}.</span>
         {taskStatusIcon(task.status)}
         <div className="flex-1 min-w-0">
           <p className="font-medium text-gray-800 line-clamp-2 leading-tight">{task.title}</p>
           {task.status === "running" && (
-            <p className="text-violet-500 mt-0.5 flex items-center gap-1">
-              <Brain className="h-3 w-3 animate-pulse" /> Agent working…
-            </p>
+            <p className="text-violet-500 mt-0.5 flex items-center gap-1"><Brain className="h-3 w-3 animate-pulse" />Working…</p>
           )}
           {hasOutput && output?.confidence !== null && output?.confidence !== undefined && (
-            <div className="mt-1.5">
-              <ConfidenceBar value={output.confidence} />
-            </div>
+            <div className="mt-1.5"><ConfidenceBar value={output.confidence} /></div>
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <span className={cn("px-1.5 py-0.5 rounded font-medium", statusColor(task.status))}>
-            {task.status.replace(/_/g, " ")}
-          </span>
-          {hasOutput && (
-            expanded ? <ChevronDown className="h-3 w-3 text-gray-400" /> : <ChevronRight className="h-3 w-3 text-gray-400" />
-          )}
+          <span className={cn("px-1.5 py-0.5 rounded font-medium", statusColor(task.status))}>{task.status.replace(/_/g, " ")}</span>
+          {hasOutput && (expanded ? <ChevronDown className="h-3 w-3 text-gray-400" /> : <ChevronRight className="h-3 w-3 text-gray-400" />)}
         </div>
       </div>
-
-      {/* Expanded output preview */}
       {expanded && hasOutput && output?.output && (
         <div className="border-t px-3 py-2 space-y-1.5 bg-white/60">
-          {output.output.summary && (
-            <p className="text-gray-700 leading-relaxed line-clamp-4">{String(output.output.summary)}</p>
-          )}
-          {output.model_name_used && (
-            <p className="text-gray-400 flex items-center gap-1">
-              <Cpu className="h-3 w-3" />{output.model_name_used}
-            </p>
-          )}
+          {output.output.summary && <p className="text-gray-700 leading-relaxed line-clamp-4">{String(output.output.summary)}</p>}
+          {output.model_name_used && <p className="text-gray-400 flex items-center gap-1"><Cpu className="h-3 w-3" />{output.model_name_used}</p>}
         </div>
       )}
     </div>
@@ -597,19 +961,15 @@ function TaskCard({ task, index, output, expanded, onToggle }: TaskCardProps) {
 
 function TaskResultCard({ output, index }: { output: TaskOutput; index: number }) {
   const [expanded, setExpanded] = useState(false);
-  const hasResult = output.output !== null;
   const out = output.output;
 
   return (
     <div className={cn(
       "border rounded-xl overflow-hidden",
-      output.task_status === "output_ready" || output.task_status === "approved"
-        ? "border-green-200"
-        : output.task_status === "failed" || output.task_status === "rejected"
-        ? "border-red-200"
-        : "border-gray-200"
+      output.task_status === "output_ready" || output.task_status === "approved" ? "border-green-200" :
+      output.task_status === "failed" || output.task_status === "rejected" ? "border-red-200" :
+      "border-gray-200"
     )}>
-      {/* Card header */}
       <div
         className={cn(
           "flex items-start gap-3 px-4 py-3 cursor-pointer",
@@ -617,7 +977,7 @@ function TaskResultCard({ output, index }: { output: TaskOutput; index: number }
           output.task_status === "failed" || output.task_status === "rejected" ? "bg-red-50" :
           "bg-gray-50"
         )}
-        onClick={() => hasResult && setExpanded(!expanded)}
+        onClick={() => out && setExpanded(!expanded)}
       >
         <span className="text-gray-400 text-xs font-mono mt-0.5 shrink-0">{index}.</span>
         <div className="flex-1 min-w-0">
@@ -634,134 +994,65 @@ function TaskResultCard({ output, index }: { output: TaskOutput; index: number }
           <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium", statusColor(output.task_status))}>
             {output.task_status.replace(/_/g, " ")}
           </span>
-          {hasResult && (expanded ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />)}
+          {out && (expanded ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />)}
         </div>
       </div>
 
-      {/* No output yet */}
-      {!hasResult && (
+      {!out && (
         <div className="px-4 py-3 text-xs text-gray-400 flex items-center gap-1.5">
-          {output.task_status === "running"
-            ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Agent is processing this task…</>
-            : output.task_status === "pending" || output.task_status === "assigned"
-            ? <><Clock className="h-3.5 w-3.5" />Waiting to be processed…</>
-            : <><AlertCircle className="h-3.5 w-3.5" />No output recorded</>
-          }
+          {output.task_status === "running" ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Agent is processing…</> :
+           output.task_status === "pending" || output.task_status === "assigned" ? <><Clock className="h-3.5 w-3.5" />Waiting…</> :
+           <><AlertCircle className="h-3.5 w-3.5" />No output recorded</>}
         </div>
       )}
 
-      {/* Expanded result */}
-      {expanded && hasResult && out && (
+      {expanded && out && (
         <div className="bg-white px-4 py-3 space-y-3 text-sm">
-
-          {/* Summary */}
           {out.summary && (
             <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1">
-                <FileText className="h-3.5 w-3.5" /> Summary
-              </h4>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><FileText className="h-3.5 w-3.5" />Summary</h4>
               <p className="text-gray-700 leading-relaxed">{String(out.summary)}</p>
             </section>
           )}
-
-          {/* Confidence bar */}
           {output.confidence !== null && output.confidence !== undefined && (
             <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1">
-                <BarChart2 className="h-3.5 w-3.5" /> Confidence
-              </h4>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><BarChart2 className="h-3.5 w-3.5" />Confidence</h4>
               <ConfidenceBar value={output.confidence} />
             </section>
           )}
-
-          {/* Findings */}
           {Array.isArray(out.findings) && out.findings.length > 0 && (
             <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1">
-                <Lightbulb className="h-3.5 w-3.5" /> Findings
-              </h4>
-              <ul className="space-y-1">
-                {(out.findings as string[]).map((f, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-gray-700">
-                    <span className="text-blue-400 shrink-0 mt-0.5">›</span>{f}
-                  </li>
-                ))}
-              </ul>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><Lightbulb className="h-3.5 w-3.5" />Findings</h4>
+              <ul className="space-y-1">{(out.findings as string[]).map((f, i) => <li key={i} className="flex items-start gap-1.5 text-gray-700"><span className="text-blue-400 shrink-0 mt-0.5">›</span>{f}</li>)}</ul>
             </section>
           )}
-
-          {/* Recommendations */}
           {Array.isArray(out.recommendations) && out.recommendations.length > 0 && (
             <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Recommendations
-              </h4>
-              <ul className="space-y-1">
-                {(out.recommendations as string[]).map((r, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-gray-700">
-                    <span className="text-green-500 shrink-0 mt-0.5">✓</span>{r}
-                  </li>
-                ))}
-              </ul>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Recommendations</h4>
+              <ul className="space-y-1">{(out.recommendations as string[]).map((r, i) => <li key={i} className="flex items-start gap-1.5 text-gray-700"><span className="text-green-500 shrink-0 mt-0.5">✓</span>{r}</li>)}</ul>
             </section>
           )}
-
-          {/* Risks */}
           {Array.isArray(out.risks) && out.risks.length > 0 && (
             <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1">
-                <ShieldAlert className="h-3.5 w-3.5" /> Risks
-              </h4>
-              <ul className="space-y-1">
-                {(out.risks as string[]).map((r, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-gray-700">
-                    <span className="text-red-400 shrink-0 mt-0.5">⚠</span>{r}
-                  </li>
-                ))}
-              </ul>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><ShieldAlert className="h-3.5 w-3.5" />Risks</h4>
+              <ul className="space-y-1">{(out.risks as string[]).map((r, i) => <li key={i} className="flex items-start gap-1.5 text-gray-700"><span className="text-red-400 shrink-0 mt-0.5">⚠</span>{r}</li>)}</ul>
             </section>
           )}
-
-          {/* Deviation flags */}
           {output.deviation_flags?.length > 0 && (
             <section>
-              <h4 className="text-xs font-semibold text-amber-600 uppercase tracking-wide mb-1 flex items-center gap-1">
-                <AlertTriangle className="h-3.5 w-3.5" /> Deviation Flags
-              </h4>
-              <ul className="space-y-1">
-                {output.deviation_flags.map((f, i) => (
-                  <li key={i} className="text-amber-700 flex items-start gap-1.5">
-                    <span className="shrink-0">!</span>{f}
-                  </li>
-                ))}
-              </ul>
+              <h4 className="text-xs font-semibold text-amber-600 uppercase tracking-wide mb-1 flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" />Deviation Flags</h4>
+              <ul className="space-y-1">{output.deviation_flags.map((f, i) => <li key={i} className="text-amber-700 flex items-start gap-1.5"><span className="shrink-0">!</span>{f}</li>)}</ul>
             </section>
           )}
-
-          {/* Needs review / clarification badges */}
           {(out.needs_review || out.needs_clarification) && (
             <div className="flex gap-2">
-              {out.needs_review && (
-                <span className="flex items-center gap-1 text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded-full">
-                  <Info className="h-3 w-3" /> Needs review
-                </span>
-              )}
-              {out.needs_clarification && (
-                <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
-                  <MessageSquare className="h-3 w-3" /> Needs clarification
-                </span>
-              )}
+              {out.needs_review && <span className="flex items-center gap-1 text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded-full"><Info className="h-3 w-3" />Needs review</span>}
+              {out.needs_clarification && <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full"><MessageSquare className="h-3 w-3" />Needs clarification</span>}
             </div>
           )}
-
-          {/* Model used + timestamp */}
           <div className="flex items-center gap-3 pt-1 border-t text-xs text-gray-400">
-            {output.model_name_used && (
-              <span className="flex items-center gap-1"><Cpu className="h-3 w-3" />{output.model_name_used}</span>
-            )}
-            {output.output_created_at && (
-              <span>{formatRelativeTime(output.output_created_at)}</span>
-            )}
+            {output.model_name_used && <span className="flex items-center gap-1"><Cpu className="h-3 w-3" />{output.model_name_used}</span>}
+            {output.output_created_at && <span>{formatRelativeTime(output.output_created_at)}</span>}
           </div>
         </div>
       )}

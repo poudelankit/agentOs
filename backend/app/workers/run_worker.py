@@ -15,6 +15,8 @@ from app.workers.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 
+# ── Celery task ───────────────────────────────────────────────────────────────
+
 @celery_app.task(
     bind=True,
     name="app.workers.run_worker.execute_run",
@@ -24,6 +26,35 @@ logger = logging.getLogger(__name__)
 def execute_run(self, run_id: str):
     asyncio.run(_execute_run(uuid.UUID(run_id)))
 
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _make_emitter(db, project_id, run_id, actor_id: str, task_id=None):
+    """
+    Return an async callable(event_type, payload) that both persists the
+    RunEvent to the DB and broadcasts it over SSE — ready to pass as
+    `on_event` to agent_runner.execute_task().
+    """
+    from app.events.run_event_store import append_event
+    from app.events.sse_manager import broadcast
+
+    async def emit(event_type: str, payload: dict) -> None:
+        await append_event(
+            db=db,
+            project_id=project_id,
+            run_id=run_id,
+            event_type=event_type,
+            actor_type="agent",
+            actor_id=actor_id,
+            payload=payload,
+            task_id=task_id,
+        )
+        await broadcast(str(run_id), event_type, payload)
+
+    return emit
+
+
+# ── Core run execution ────────────────────────────────────────────────────────
 
 async def _execute_run(run_id: uuid.UUID):
     from sqlalchemy import select
@@ -57,8 +88,7 @@ async def _execute_run(run_id: uuid.UUID):
             await db.flush()
             await broadcast(str(run_id), "run.phase_changed", {"phase": "planning"})
 
-            # Find the supervisor agent — eagerly load .model to avoid lazy-load
-            # errors when the relationship is accessed inside the async context.
+            # Find the supervisor agent
             sup_result = await db.execute(
                 select(Agent).where(
                     Agent.project_id == run.project_id,
@@ -80,7 +110,27 @@ async def _execute_run(run_id: uuid.UUID):
             )
             decisions = [d.decision for d in dec_result.scalars().all()]
 
-            # Create a planning task
+            # ── Emit: supervisor begins planning ─────────────────────────────
+            await append_event(
+                db=db, project_id=run.project_id, run_id=run.id,
+                event_type="supervisor.planning",
+                actor_type="agent", actor_id=str(supervisor.id),
+                payload={
+                    "agent_name": supervisor.name,
+                    "agent_role": supervisor.authority_level,
+                    "user_request": run.user_request[:500],
+                    "message": (
+                        f"{supervisor.name} is analyzing your request "
+                        f"and creating an execution plan…"
+                    ),
+                },
+            )
+            await broadcast(str(run_id), "supervisor.planning", {
+                "agent_name": supervisor.name,
+                "message": "Analyzing request and creating execution plan…",
+            })
+
+            # Create the planning task
             planning_task = Task(
                 project_id=run.project_id,
                 run_id=run.id,
@@ -99,7 +149,10 @@ async def _execute_run(run_id: uuid.UUID):
             db.add(planning_task)
             await db.flush()
 
-            # ── Execute planning with supervisor ─────────────────────────────
+            # ── Execute planning: supervisor → LLM ────────────────────────────
+            supervisor_emitter = _make_emitter(
+                db, run.project_id, run.id, str(supervisor.id), planning_task.id
+            )
             plan_result = await agent_runner.execute_task(
                 task=planning_task,
                 agent=supervisor,
@@ -107,13 +160,14 @@ async def _execute_run(run_id: uuid.UUID):
                 official_decisions=decisions,
                 project_goal=project.goal or run.user_request,
                 run_id=run.id,
+                on_event=supervisor_emitter,
             )
             planning_task.status = "approved"
 
             plan_data = plan_result["output"]
             task_plans = plan_data.get("tasks", plan_data.get("findings", []))
 
-            # If supervisor returned text-only summary, create a default single task
+            # If supervisor returned text-only, create a single default task
             if not isinstance(task_plans, list) or not task_plans:
                 task_plans = [
                     {
@@ -126,33 +180,47 @@ async def _execute_run(run_id: uuid.UUID):
                     }
                 ]
 
+            # ── Emit: supervisor plan is ready ────────────────────────────────
+            plan_tasks_summary = [
+                {
+                    "title": str(tp.get("title", tp) if isinstance(tp, dict) else tp)[:120],
+                    "priority": tp.get("priority", "medium") if isinstance(tp, dict) else "medium",
+                    "suggested_role": tp.get("suggested_agent_role", "worker") if isinstance(tp, dict) else "worker",
+                    "objective": str(tp.get("objective", ""))[:200] if isinstance(tp, dict) else "",
+                }
+                for tp in task_plans[:10]
+            ]
             await append_event(
                 db=db, project_id=run.project_id, run_id=run.id,
-                event_type="plan.created",
+                event_type="supervisor.plan_ready",
                 actor_type="agent", actor_id=str(supervisor.id),
                 payload={
-                    "task_count": len(task_plans),
-                    "task_titles": [
-                        str(tp.get("title", tp) if isinstance(tp, dict) else tp)[:80]
-                        for tp in task_plans[:10]
-                    ],
                     "agent_name": supervisor.name,
+                    "task_count": len(task_plans),
+                    "tasks": plan_tasks_summary,
+                    "summary": str(plan_data.get("summary", ""))[:500],
+                    "message": (
+                        f"{supervisor.name} created a plan with "
+                        f"{len(task_plans)} task{'s' if len(task_plans) != 1 else ''}"
+                    ),
                 },
             )
-            await broadcast(str(run_id), "plan.created", {"task_count": len(task_plans), "agent_name": supervisor.name})
+            await broadcast(str(run_id), "supervisor.plan_ready", {
+                "agent_name": supervisor.name,
+                "task_count": len(task_plans),
+                "tasks": plan_tasks_summary,
+            })
 
             # ── Phase: Task Assignment ────────────────────────────────────────
             run.status = "task_assignment"
             run.current_phase = "task_assignment"
             await db.flush()
 
-            # Create tasks from plan
             tasks = []
-            for i, tp in enumerate(task_plans[:20]):  # Max 20 tasks
+            for i, tp in enumerate(task_plans[:20]):
                 if isinstance(tp, str):
                     tp = {"title": tp, "objective": tp}
 
-                # Find best agent for this task
                 agent = await _select_agent(
                     db=db,
                     project_id=run.project_id,
@@ -172,15 +240,39 @@ async def _execute_run(run_id: uuid.UUID):
                     acceptance_criteria=tp.get("acceptance_criteria", []),
                 )
                 db.add(task)
-                tasks.append(task)
+                tasks.append((task, agent))
 
             await db.flush()
-            await append_event(
-                db=db, project_id=run.project_id, run_id=run.id,
-                event_type="task.created",
-                actor_type="service", actor_id="orchestrator",
-                payload={"task_ids": [str(t.id) for t in tasks]},
-            )
+
+            # ── Emit: task assignments ─────────────────────────────────────────
+            for task, agent in tasks:
+                await append_event(
+                    db=db, project_id=run.project_id, run_id=run.id,
+                    event_type="task.assigned",
+                    actor_type="service", actor_id="orchestrator",
+                    payload={
+                        "task_id": str(task.id),
+                        "task_title": task.title,
+                        "task_objective": task.objective[:400],
+                        "priority": task.priority,
+                        "constraints": task.constraints[:3] if task.constraints else [],
+                        "acceptance_criteria": task.acceptance_criteria[:3] if task.acceptance_criteria else [],
+                        "agent_name": agent.name if agent else "unassigned",
+                        "agent_role": agent.authority_level if agent else "none",
+                        "message": (
+                            f"'{task.title}' → {agent.name if agent else 'unassigned'}"
+                            f" ({task.priority} priority)"
+                        ),
+                    },
+                    task_id=task.id,
+                )
+            await broadcast(str(run_id), "task.assigned", {
+                "task_count": len(tasks),
+                "assignments": [
+                    {"task_title": t.title, "agent_name": a.name if a else "unassigned"}
+                    for t, a in tasks
+                ],
+            })
 
             # ── Phase: Agent Execution ────────────────────────────────────────
             run.status = "agent_execution"
@@ -188,18 +280,19 @@ async def _execute_run(run_id: uuid.UUID):
             await db.flush()
             await broadcast(str(run_id), "run.phase_changed", {"phase": "agent_execution"})
 
-            for task in tasks:
+            for task, agent in tasks:
                 # Check for pause/cancel
                 await db.refresh(run)
                 if run.status in ("paused_by_human", "cancelled"):
                     logger.info("Run %s paused/cancelled during execution", run_id)
                     return
 
-                if not task.assigned_agent_id:
+                if not task.assigned_agent_id or not agent:
                     task.status = "rejected"
                     task.completed_at = datetime.now(timezone.utc)
                     continue
 
+                # Reload agent with model (may have been loaded without model relationship)
                 agent_res = await db.execute(
                     select(Agent).where(Agent.id == task.assigned_agent_id)
                     .options(selectinload(Agent.model))
@@ -209,16 +302,16 @@ async def _execute_run(run_id: uuid.UUID):
                     task.status = "rejected"
                     continue
 
-                task.status = "running"
-                await db.flush()
-
-                # Resolve model name for richer event payloads
+                # Resolve model name for events
                 from app.models.model import Model as ModelOrm
                 model_res = await db.execute(
                     select(ModelOrm).where(ModelOrm.id == agent.model_id)
                 )
                 _model_orm = model_res.scalar_one_or_none()
                 _model_name = _model_orm.model_name if _model_orm else "unknown"
+
+                task.status = "running"
+                await db.flush()
 
                 await append_event(
                     db=db, project_id=run.project_id, run_id=run.id,
@@ -228,32 +321,24 @@ async def _execute_run(run_id: uuid.UUID):
                         "task_id": str(task.id),
                         "task_title": task.title,
                         "agent_name": agent.name,
-                        "agent_role": agent.role,
+                        "agent_role": agent.authority_level,
                         "model": _model_name,
+                        "message": (
+                            f"{agent.name} ({_model_name}) started: '{task.title}'"
+                        ),
                     },
                     task_id=task.id,
                 )
-                await broadcast(
-                    str(run_id), "task.started",
-                    {"task_id": str(task.id), "task_title": task.title, "agent_name": agent.name, "model": _model_name}
-                )
+                await broadcast(str(run_id), "task.started", {
+                    "task_id": str(task.id),
+                    "task_title": task.title,
+                    "agent_name": agent.name,
+                    "model": _model_name,
+                })
 
-                # Emit a "working" heartbeat so the UI can show the agent is actively processing
-                await append_event(
-                    db=db, project_id=run.project_id, run_id=run.id,
-                    event_type="agent.working",
-                    actor_type="agent", actor_id=str(agent.id),
-                    payload={
-                        "task_id": str(task.id),
-                        "task_title": task.title,
-                        "agent_name": agent.name,
-                        "message": f"{agent.name} ({_model_name}) is processing: {task.title}",
-                    },
-                    task_id=task.id,
-                )
-                await broadcast(
-                    str(run_id), "agent.working",
-                    {"task_id": str(task.id), "agent_name": agent.name, "message": f"Processing: {task.title}"}
+                # Emitter scoped to this task
+                task_emitter = _make_emitter(
+                    db, run.project_id, run.id, str(agent.id), task.id
                 )
 
                 try:
@@ -264,6 +349,7 @@ async def _execute_run(run_id: uuid.UUID):
                         official_decisions=decisions,
                         project_goal=project.goal or run.user_request,
                         run_id=run.id,
+                        on_event=task_emitter,
                     )
                     task.status = "output_ready"
                     task.completed_at = datetime.now(timezone.utc)
@@ -284,18 +370,19 @@ async def _execute_run(run_id: uuid.UUID):
                             "needs_review": out_data.get("needs_review", False),
                             "model": actual_model,
                             "findings_count": len(out_data.get("findings", [])),
+                            "message": (
+                                f"{agent.name} completed '{task.title}' "
+                                f"(confidence: {int((out_data.get('confidence') or 0) * 100)}%)"
+                            ),
                         },
                         task_id=task.id,
                     )
-                    await broadcast(
-                        str(run_id), "task.output_ready",
-                        {
-                            "task_id": str(task.id),
-                            "output_id": output["output_id"],
-                            "summary": str(out_data.get("summary", ""))[:200],
-                            "confidence": out_data.get("confidence"),
-                        }
-                    )
+                    await broadcast(str(run_id), "task.output_ready", {
+                        "task_id": str(task.id),
+                        "output_id": output["output_id"],
+                        "summary": str(out_data.get("summary", ""))[:200],
+                        "confidence": out_data.get("confidence"),
+                    })
 
                 except Exception as exc:
                     logger.error("Task %s failed: %s", task.id, exc)
@@ -305,20 +392,31 @@ async def _execute_run(run_id: uuid.UUID):
                         db=db, project_id=run.project_id, run_id=run.id,
                         event_type="task.failed",
                         actor_type="service", actor_id="orchestrator",
-                        payload={"task_id": str(task.id), "error": str(exc)},
+                        payload={
+                            "task_id": str(task.id),
+                            "task_title": task.title,
+                            "error": str(exc)[:500],
+                            "agent_name": agent.name,
+                            "message": f"Task '{task.title}' failed: {str(exc)[:200]}",
+                        },
                         task_id=task.id,
                     )
+                    await broadcast(str(run_id), "task.failed", {
+                        "task_id": str(task.id),
+                        "error": str(exc)[:200],
+                    })
 
                 await db.flush()
 
             # ── Phase: Completed ─────────────────────────────────────────────
+            completed_count = len([t for t, _ in tasks if t.status == "output_ready"])
+            failed_count = len([t for t, _ in tasks if t.status in ("rejected", "failed")])
+
             run.status = "completed"
             run.current_phase = "completed"
             run.completed_at = datetime.now(timezone.utc)
             await db.flush()
 
-            completed_count = len([t for t in tasks if t.status == "output_ready"])
-            failed_count = len([t for t in tasks if t.status in ("rejected", "failed")])
             await append_event(
                 db=db, project_id=run.project_id, run_id=run.id,
                 event_type="run.completed",
@@ -327,7 +425,10 @@ async def _execute_run(run_id: uuid.UUID):
                     "completed_tasks": completed_count,
                     "failed_tasks": failed_count,
                     "total_tasks": len(tasks),
-                    "message": f"Run complete — {completed_count}/{len(tasks)} tasks succeeded",
+                    "message": (
+                        f"Run complete — {completed_count}/{len(tasks)} tasks succeeded"
+                        + (f", {failed_count} failed" if failed_count else "")
+                    ),
                 },
             )
             await broadcast(str(run_id), "run.completed", {"run_id": str(run_id)})
@@ -345,7 +446,7 @@ async def _execute_run(run_id: uuid.UUID):
                 db=db, project_id=run.project_id, run_id=run.id,
                 event_type="run.failed",
                 actor_type="service", actor_id="orchestrator",
-                payload={"error": str(exc)[:512]},
+                payload={"error": str(exc)[:512], "message": f"Run failed: {str(exc)[:200]}"},
             )
             await broadcast(str(run_id), "run.failed", {"error": str(exc)[:256]})
             await close_run_stream(str(run_id))
@@ -367,12 +468,12 @@ async def _select_agent(db, project_id: uuid.UUID, suggested_role: str = "worker
     )
     agent = result.scalar_one_or_none()
     if not agent:
-        # Fallback: any active agent
+        # Fallback: any active non-supervisor agent
         result = await db.execute(
             select(Agent).where(
                 Agent.project_id == project_id,
                 Agent.is_active.is_(True),
-                Agent.authority_level != "super",  # Reserve supervisor for planning
+                Agent.authority_level != "super",
             ).options(selectinload(Agent.model)).limit(1)
         )
         agent = result.scalar_one_or_none()

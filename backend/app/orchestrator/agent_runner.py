@@ -9,7 +9,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from sqlalchemy import select
 
@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.models.model_provider import ModelProvider
     from app.models.task import Task
+
+# Async callback type: (event_type, payload) → None
+EventCallback = Callable[[str, dict], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
@@ -71,18 +74,22 @@ class AgentRunner:
         official_decisions: list[str] | None = None,
         project_goal: str = "",
         run_id: uuid.UUID | None = None,
+        on_event: EventCallback | None = None,
     ) -> dict[str, Any]:
         """
         Execute a task with the given agent and return the output dict.
         Records an AgentOutput row.
+
+        on_event: optional async callback(event_type, payload) fired:
+          - "agent.prompt_sent"      — just before the LLM call
+          - "agent.response_received" — immediately after the LLM responds
         """
         from app.models.agent_output import AgentOutput
         from app.models.agent_prompt_version import AgentPromptVersion
         from app.models.model import Model
         from app.models.model_provider import ModelProvider
 
-        # Resolve model — use model_id FK directly to avoid triggering a lazy
-        # load on the agent.model relationship (not safe in async context).
+        # Resolve model
         model_result = await db.execute(
             select(Model).where(Model.id == agent.model_id)
         )
@@ -111,16 +118,15 @@ class AgentRunner:
         context_hash = hashlib.sha256(json.dumps(context_pack, sort_keys=True).encode()).hexdigest()
         prompt_hash = hashlib.sha256(system_prompt.encode()).hexdigest()
 
+        user_message = (
+            f"Execute this task:\n\n{task.objective}\n\n"
+            f"Context:\n{json.dumps(context_pack, indent=2)}\n\n"
+            f"Return your output as JSON matching the required schema."
+        )
+
         messages = [
             {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": (
-                    f"Execute this task:\n\n{task.objective}\n\n"
-                    f"Context:\n{json.dumps(context_pack, indent=2)}\n\n"
-                    f"Return your output as JSON matching the required schema."
-                ),
-            },
+            {"role": "user", "content": user_message},
         ]
 
         output_schema = agent.output_schema or self._default_output_schema()
@@ -137,6 +143,25 @@ class AgentRunner:
             task.id, agent.name, provider.provider_type, model.model_name,
         )
 
+        # ── Fire: agent is sending a prompt to the LLM ──────────────────────────
+        if on_event:
+            await on_event("agent.prompt_sent", {
+                "task_id": str(task.id),
+                "task_title": task.title,
+                "agent_name": agent.name,
+                "agent_role": agent.authority_level,
+                "model": model.model_name,
+                "provider_type": provider.provider_type,
+                # Truncated previews for the UI
+                "system_prompt_preview": system_prompt[:800],
+                "user_message_preview": user_message[:600],
+                "total_messages": len(messages),
+                "message": (
+                    f"{agent.name} → {model.model_name}: "
+                    f"sending task '{task.title}'"
+                ),
+            })
+
         response = await provider_gateway.call(
             provider=provider,
             request=request,
@@ -148,6 +173,29 @@ class AgentRunner:
         )
 
         output_data = response.structured_output or {"summary": response.content}
+
+        # ── Fire: LLM responded ──────────────────────────────────────────────────
+        if on_event:
+            await on_event("agent.response_received", {
+                "task_id": str(task.id),
+                "task_title": task.title,
+                "agent_name": agent.name,
+                "agent_role": agent.authority_level,
+                "model": response.model,
+                "summary": str(output_data.get("summary", ""))[:800],
+                "findings": (output_data.get("findings") or [])[:6],
+                "recommendations": (output_data.get("recommendations") or [])[:4],
+                "risks": (output_data.get("risks") or [])[:4],
+                "assumptions": (output_data.get("assumptions") or [])[:4],
+                "confidence": output_data.get("confidence"),
+                "needs_review": output_data.get("needs_review", False),
+                "needs_clarification": output_data.get("needs_clarification", False),
+                "deviation_flags": (output_data.get("deviation_flags") or [])[:5],
+                "token_input": response.usage.input_tokens if response.usage else 0,
+                "token_output": response.usage.output_tokens if response.usage else 0,
+                "cost_estimate": response.usage.cost_estimate if response.usage else 0.0,
+                "message": f"{agent.name} completed '{task.title}'",
+            })
 
         # Record output
         agent_output = AgentOutput(
