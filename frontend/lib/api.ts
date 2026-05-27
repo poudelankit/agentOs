@@ -106,6 +106,14 @@ export interface Run {
   status: string;
   current_phase: string | null;
   error_message: string | null;
+  final_output: {
+    summary?: string;
+    findings?: string[];
+    recommendations?: string[];
+    risks?: string[];
+    confidence?: number;
+    [key: string]: unknown;
+  } | null;
   created_at: string;
   completed_at: string | null;
 }
@@ -394,27 +402,31 @@ export function createRunStream(
   const url = `${BASE_URL}/api/runs/${runId}/stream?after_sequence=${afterSequence}`;
   const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
 
-  // EventSource doesn't support headers — pass token as query param (backend must support)
+  // EventSource doesn't support custom headers — pass token as query param.
+  // The backend sends all events as plain `data:` lines (no named `event:` prefix)
+  // so onmessage fires for every event and we dispatch by event_type in the JSON.
   const es = new EventSource(`${url}&token=${token ?? ""}`);
 
-  es.onmessage = (e) => {
+  es.onmessage = (e: MessageEvent) => {
     try {
-      onEvent("message", JSON.parse(e.data));
-    } catch {}
+      const evt = JSON.parse(e.data) as Record<string, unknown>;
+      const evtType = (evt.event_type as string) ?? "message";
+      onEvent(evtType, evt);
+      // Close the stream when the run reaches a terminal state
+      if (
+        evtType === "run.completed" ||
+        evtType === "run.failed" ||
+        evtType === "run.cancelled"
+      ) {
+        es.close();
+      }
+    } catch {
+      // malformed SSE data — ignore
+    }
   };
 
-  es.addEventListener("run.completed", (e: MessageEvent) => {
-    try { onEvent("run.completed", JSON.parse(e.data)); } catch {}
-    es.close();
-  });
-
-  es.addEventListener("run.failed", (e: MessageEvent) => {
-    try { onEvent("run.failed", JSON.parse(e.data)); } catch {}
-    es.close();
-  });
-
   es.onerror = () => {
-    // Reconnect handled by browser SSE spec
+    // Browser auto-reconnects per SSE spec
   };
 
   return () => es.close();

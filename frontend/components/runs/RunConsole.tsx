@@ -8,7 +8,7 @@ import {
   Loader2, Terminal, MessageSquare,
   Brain, Cpu, ListChecks, BarChart2, AlertCircle,
   FileText, Lightbulb, ShieldAlert, Info, Bot,
-  User, ArrowRight, Workflow,
+  User, ArrowRight, Workflow, Sparkles, Shield,
 } from "lucide-react";
 import {
   runs, hitl,
@@ -42,6 +42,10 @@ const EVENT_ICONS: Record<string, React.ReactNode> = {
   "hitl.requested":           <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />,
   "hitl.resolved":            <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
   "human_interrupt.received": <MessageSquare className="h-3.5 w-3.5 text-amber-500" />,
+  "review.started":           <Shield className="h-3.5 w-3.5 text-amber-500 animate-pulse" />,
+  "review.completed":         <Shield className="h-3.5 w-3.5 text-amber-500" />,
+  "synthesis.started":        <Sparkles className="h-3.5 w-3.5 text-purple-500 animate-pulse" />,
+  "synthesis.completed":      <Sparkles className="h-3.5 w-3.5 text-purple-500" />,
   "run.completed":            <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
   "run.failed":               <XCircle className="h-3.5 w-3.5 text-red-500" />,
   "run.paused":               <Pause className="h-3.5 w-3.5 text-amber-500" />,
@@ -91,6 +95,10 @@ const CONVO_EVENTS = new Set([
   "agent.response_received",
   "task.output_ready",
   "task.failed",
+  "review.started",
+  "review.completed",
+  "synthesis.started",
+  "synthesis.completed",
   "run.completed",
   "run.failed",
   "run.cancelled",
@@ -101,7 +109,8 @@ type AgentRole = "super" | "worker" | "reviewer" | "system" | "user";
 
 function roleFromEvent(evt: RunEvent): AgentRole {
   if (evt.event_type === "run.created") return "user";
-  if (evt.event_type.startsWith("supervisor")) return "super";
+  if (evt.event_type.startsWith("supervisor") || evt.event_type.startsWith("synthesis")) return "super";
+  if (evt.event_type.startsWith("review")) return "reviewer";
   if (evt.actor_type === "service" || evt.actor_id === "orchestrator") return "system";
   const role = (evt.payload?.agent_role as string | undefined) ?? "";
   if (role === "super") return "super";
@@ -511,14 +520,21 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
         {/* ── RESULTS TAB ───────────────────────────────────────────────────── */}
         {activeTab === "results" && (
           <div className="h-full overflow-y-auto px-5 py-4">
+            {/* Final Answer card — shown when supervisor synthesis is complete */}
+            {run?.final_output && (
+              <FinalAnswerCard finalOutput={run.final_output} />
+            )}
+
             {!outputs || outputs.length === 0 ? (
-              <div className="flex items-center justify-center h-full text-gray-400 text-sm">
-                {isActive
-                  ? <div className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Waiting for task results…</div>
-                  : "No task results available"}
-              </div>
+              !run?.final_output && (
+                <div className="flex items-center justify-center h-full text-gray-400 text-sm">
+                  {isActive
+                    ? <div className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Waiting for task results…</div>
+                    : "No task results available"}
+                </div>
+              )
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-4 mt-4">
                 {outputs.map((out, i) => <TaskResultCard key={out.task_id} output={out} index={i + 1} />)}
               </div>
             )}
@@ -547,7 +563,7 @@ interface BubbleProps {
   evt: RunEvent;
   expanded: boolean;
   onToggle: () => void;
-  run?: { user_request?: string } | null;
+  run?: import("@/lib/api").Run | null;
 }
 
 function ConversationBubble({ evt, expanded, onToggle, run }: BubbleProps) {
@@ -912,8 +928,301 @@ function ConversationBubble({ evt, expanded, onToggle, run }: BubbleProps) {
     );
   }
 
+  // ── review.started ────────────────────────────────────────────────────────
+  if (evt.event_type === "review.started") {
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-amber-500 flex items-center justify-center shrink-0 mt-1">
+          <Shield className="h-4 w-4 text-white" />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Reviewer")}</span>
+            <span className="text-xs text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">reviewing</span>
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-amber-900">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 text-amber-500 animate-spin shrink-0" />
+              <span>{String(p?.message ?? "Reviewing all task outputs…")}</span>
+            </div>
+            {!!p?.task_count && (
+              <p className="text-xs text-amber-600 mt-1.5">
+                Evaluating {String(p.task_count)} task output{Number(p.task_count) !== 1 ? "s" : ""} for completeness, accuracy, and consistency
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── review.completed ──────────────────────────────────────────────────────
+  if (evt.event_type === "review.completed") {
+    const deviations = (p?.deviation_flags as string[] | undefined) ?? [];
+    const confidence = p?.confidence as number | undefined;
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-amber-500 flex items-center justify-center shrink-0 mt-1">
+          <Shield className="h-4 w-4 text-white" />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Reviewer")}</span>
+            <span className="text-xs text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">review complete</span>
+            {confidence !== undefined && (
+              <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium",
+                confidence >= 0.75 ? "bg-green-100 text-green-700" :
+                confidence >= 0.50 ? "bg-amber-100 text-amber-700" :
+                "bg-red-100 text-red-700"
+              )}>{Math.round(confidence * 100)}% confidence</span>
+            )}
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <button
+            onClick={onToggle}
+            className="w-full text-left bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-2xl rounded-tl-sm px-4 py-3 text-sm transition"
+          >
+            <p className="text-xs font-semibold text-gray-500 mb-1.5">🛡 Review assessment</p>
+            {!!p?.summary && (
+              <p className="text-amber-900 leading-relaxed">{String(p.summary)}</p>
+            )}
+            {deviations.length > 0 && (
+              <div className="mt-2 flex items-center gap-1 text-xs text-amber-700">
+                {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                {deviations.length} deviation flag{deviations.length !== 1 ? "s" : ""}
+              </div>
+            )}
+            {expanded && deviations.length > 0 && (
+              <div className="mt-2 border-t border-amber-200 pt-2 space-y-1">
+                {deviations.map((d, i) => (
+                  <p key={i} className="text-xs text-amber-800 flex gap-1.5">
+                    <span className="shrink-0 font-bold">!</span>{d}
+                  </p>
+                ))}
+              </div>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── synthesis.started ─────────────────────────────────────────────────────
+  if (evt.event_type === "synthesis.started") {
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-purple-500 flex items-center justify-center shrink-0 mt-1">
+          <Sparkles className="h-4 w-4 text-white" />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Supervisor")}</span>
+            <span className="text-xs text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">synthesizing</span>
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <div className="bg-purple-50 border border-purple-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-purple-900">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 text-purple-500 animate-spin shrink-0" />
+              <span>{String(p?.message ?? "Synthesizing final answer…")}</span>
+            </div>
+            {!!p?.worker_count && (
+              <p className="text-xs text-purple-600 mt-1.5">
+                Combining {String(p.worker_count)} worker output{Number(p.worker_count) !== 1 ? "s" : ""}
+                {!!p?.has_review ? " + reviewer assessment" : ""} into a unified answer
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── synthesis.completed — final answer ────────────────────────────────────
+  if (evt.event_type === "synthesis.completed") {
+    const findings = (p?.findings as string[] | undefined) ?? [];
+    const recommendations = (p?.recommendations as string[] | undefined) ?? [];
+    const confidence = p?.confidence as number | undefined;
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-purple-600 flex items-center justify-center shrink-0 mt-1">
+          <Sparkles className="h-4 w-4 text-white" />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-gray-700">{String(p?.agent_name ?? "Supervisor")}</span>
+            <span className="text-xs text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 font-medium">✨ Final Answer</span>
+            {confidence !== undefined && (
+              <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium",
+                confidence >= 0.75 ? "bg-green-100 text-green-700" :
+                confidence >= 0.50 ? "bg-amber-100 text-amber-700" :
+                "bg-red-100 text-red-700"
+              )}>{Math.round(confidence * 100)}%</span>
+            )}
+            <span className="text-xs text-gray-400">{formatRelativeTime(evt.created_at)}</span>
+          </div>
+          <button
+            onClick={onToggle}
+            className="w-full text-left bg-gradient-to-b from-purple-50 to-purple-50/60 border border-purple-300 hover:border-purple-400 rounded-2xl rounded-tl-sm px-4 py-4 text-sm transition shadow-sm"
+          >
+            {!!p?.summary && (
+              <p className="text-purple-950 leading-relaxed text-sm font-medium">
+                {String(p.summary)}
+              </p>
+            )}
+            {(findings.length > 0 || recommendations.length > 0) && (
+              <div className="mt-2 flex items-center gap-1 text-xs text-purple-500">
+                {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                {expanded ? "Hide" : "Show"} key points
+                {findings.length > 0 && <span className="ml-1 bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded">{findings.length} findings</span>}
+                {recommendations.length > 0 && <span className="ml-1 bg-green-100 text-green-700 px-1.5 py-0.5 rounded">{recommendations.length} recs</span>}
+              </div>
+            )}
+            {expanded && (findings.length > 0 || recommendations.length > 0) && (
+              <div className="mt-3 border-t border-purple-200 pt-3 space-y-3">
+                {findings.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-purple-700 mb-1.5 flex items-center gap-1">
+                      <Lightbulb className="h-3.5 w-3.5" /> Key Findings
+                    </p>
+                    <ul className="space-y-1">
+                      {findings.map((f, i) => (
+                        <li key={i} className="text-xs text-purple-900 flex gap-1.5">
+                          <span className="text-purple-400 shrink-0">›</span>{f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {recommendations.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-green-700 mb-1.5 flex items-center gap-1">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Recommendations
+                    </p>
+                    <ul className="space-y-1">
+                      {recommendations.map((r, i) => (
+                        <li key={i} className="text-xs text-gray-800 flex gap-1.5">
+                          <span className="text-green-500 shrink-0">✓</span>{r}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // ── Fallback (shouldn't normally render in convo tab) ─────────────────────
   return null;
+}
+
+// ── FinalAnswerCard (results tab) ────────────────────────────────────────────
+
+function FinalAnswerCard({ finalOutput }: {
+  finalOutput: NonNullable<import("@/lib/api").Run["final_output"]>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const findings = (finalOutput.findings as string[] | undefined) ?? [];
+  const recommendations = (finalOutput.recommendations as string[] | undefined) ?? [];
+  const risks = (finalOutput.risks as string[] | undefined) ?? [];
+  const confidence = finalOutput.confidence as number | undefined;
+
+  return (
+    <div className="border border-purple-300 bg-gradient-to-b from-purple-50 to-white rounded-2xl overflow-hidden shadow-sm">
+      {/* Header */}
+      <div className="flex items-center gap-2.5 px-4 py-3 bg-purple-600">
+        <Sparkles className="h-4 w-4 text-purple-100 shrink-0" />
+        <span className="text-sm font-semibold text-white flex-1">Final Answer</span>
+        {confidence !== undefined && (
+          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium",
+            confidence >= 0.75 ? "bg-green-200 text-green-800" :
+            confidence >= 0.50 ? "bg-amber-200 text-amber-800" :
+            "bg-red-200 text-red-800"
+          )}>{Math.round(confidence * 100)}% confidence</span>
+        )}
+      </div>
+
+      {/* Summary */}
+      <div className="px-4 py-4">
+        {finalOutput.summary ? (
+          <p className="text-sm text-gray-900 leading-relaxed whitespace-pre-wrap">
+            {String(finalOutput.summary)}
+          </p>
+        ) : (
+          <p className="text-sm text-gray-400 italic">No summary available.</p>
+        )}
+
+        {/* Toggle more details */}
+        {(findings.length > 0 || recommendations.length > 0 || risks.length > 0) && (
+          <button
+            type="button"
+            onClick={() => setExpanded(!expanded)}
+            className="mt-3 flex items-center gap-1 text-xs text-purple-600 hover:text-purple-800 transition"
+          >
+            {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            {expanded ? "Hide" : "Show"} key points
+            {findings.length > 0 && <span className="ml-1 bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded">{findings.length} findings</span>}
+            {recommendations.length > 0 && <span className="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">{recommendations.length} recommendations</span>}
+            {risks.length > 0 && <span className="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">{risks.length} risks</span>}
+          </button>
+        )}
+
+        {expanded && (
+          <div className="mt-4 space-y-4 border-t border-purple-100 pt-4">
+            {findings.length > 0 && (
+              <section>
+                <h4 className="text-xs font-semibold text-purple-700 uppercase tracking-wide mb-2 flex items-center gap-1">
+                  <Lightbulb className="h-3.5 w-3.5" /> Key Findings
+                </h4>
+                <ul className="space-y-1.5">
+                  {findings.map((f, i) => (
+                    <li key={i} className="flex items-start gap-2 text-sm text-gray-800">
+                      <span className="text-purple-400 shrink-0 mt-0.5 font-bold">›</span>
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {recommendations.length > 0 && (
+              <section>
+                <h4 className="text-xs font-semibold text-green-700 uppercase tracking-wide mb-2 flex items-center gap-1">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Recommendations
+                </h4>
+                <ul className="space-y-1.5">
+                  {recommendations.map((r, i) => (
+                    <li key={i} className="flex items-start gap-2 text-sm text-gray-800">
+                      <span className="text-green-500 shrink-0 mt-0.5">✓</span>
+                      <span>{r}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {risks.length > 0 && (
+              <section>
+                <h4 className="text-xs font-semibold text-red-700 uppercase tracking-wide mb-2 flex items-center gap-1">
+                  <ShieldAlert className="h-3.5 w-3.5" /> Risks &amp; Caveats
+                </h4>
+                <ul className="space-y-1.5">
+                  {risks.map((r, i) => (
+                    <li key={i} className="flex items-start gap-2 text-sm text-gray-800">
+                      <span className="text-red-400 shrink-0 mt-0.5">⚠</span>
+                      <span>{r}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 // ── TaskCard (timeline sidebar) ───────────────────────────────────────────────

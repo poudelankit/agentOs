@@ -25,6 +25,8 @@ class Run(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )  # created | planning | plan_review | task_assignment | agent_execution | review | decision_pending | approved | memory_commit | completed | paused_by_human | interrupted | cancelled | failed
     current_phase: Mapped[str | None] = mapped_column(String(64))
     state_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Final synthesized answer produced by the supervisor after all workers complete
+    final_output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
 

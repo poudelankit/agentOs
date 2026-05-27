@@ -1,11 +1,24 @@
 """
 Run Worker — executes a complete project run through all phases.
 Follows the main orchestrator flow defined in the blueprint.
+
+Phase order:
+  planning → task_assignment → agent_execution → review → synthesis → completed
+
+Cross-agent communication:
+  Each worker receives the accumulated outputs of all previously-completed
+  workers in task.input_context["previous_task_outputs"].  The reviewer sees
+  ALL worker outputs.  The supervisor's final synthesis sees all worker outputs
+  + the reviewer's assessment and stores the result in run.final_output.
+
+Real-time SSE:
+  append_event() auto-publishes every DB event to Redis so uvicorn SSE
+  subscribers receive it instantly.  standalone broadcast() calls are used
+  only for phase-change signals that have no DB counterpart.
 """
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -31,12 +44,11 @@ def execute_run(self, run_id: str):
 
 def _make_emitter(db, project_id, run_id, actor_id: str, task_id=None):
     """
-    Return an async callable(event_type, payload) that both persists the
-    RunEvent to the DB and broadcasts it over SSE — ready to pass as
-    `on_event` to agent_runner.execute_task().
+    Return an async callable(event_type, payload) that persists the RunEvent
+    to the DB (which also auto-broadcasts to Redis/SSE via append_event).
+    Ready to pass as `on_event` to agent_runner.execute_task().
     """
     from app.events.run_event_store import append_event
-    from app.events.sse_manager import broadcast
 
     async def emit(event_type: str, payload: dict) -> None:
         await append_event(
@@ -49,7 +61,6 @@ def _make_emitter(db, project_id, run_id, actor_id: str, task_id=None):
             payload=payload,
             task_id=task_id,
         )
-        await broadcast(str(run_id), event_type, payload)
 
     return emit
 
@@ -111,6 +122,7 @@ async def _execute_run(run_id: uuid.UUID):
             decisions = [d.decision for d in dec_result.scalars().all()]
 
             # ── Emit: supervisor begins planning ─────────────────────────────
+            # (append_event auto-broadcasts to SSE via Redis)
             await append_event(
                 db=db, project_id=run.project_id, run_id=run.id,
                 event_type="supervisor.planning",
@@ -125,10 +137,6 @@ async def _execute_run(run_id: uuid.UUID):
                     ),
                 },
             )
-            await broadcast(str(run_id), "supervisor.planning", {
-                "agent_name": supervisor.name,
-                "message": "Analyzing request and creating execution plan…",
-            })
 
             # Create the planning task
             planning_task = Task(
@@ -205,18 +213,13 @@ async def _execute_run(run_id: uuid.UUID):
                     ),
                 },
             )
-            await broadcast(str(run_id), "supervisor.plan_ready", {
-                "agent_name": supervisor.name,
-                "task_count": len(task_plans),
-                "tasks": plan_tasks_summary,
-            })
 
             # ── Phase: Task Assignment ────────────────────────────────────────
             run.status = "task_assignment"
             run.current_phase = "task_assignment"
             await db.flush()
 
-            tasks = []
+            tasks: list[tuple[Task, Agent | None]] = []
             for i, tp in enumerate(task_plans[:20]):
                 if isinstance(tp, str):
                     tp = {"title": tp, "objective": tp}
@@ -244,7 +247,7 @@ async def _execute_run(run_id: uuid.UUID):
 
             await db.flush()
 
-            # ── Emit: task assignments ─────────────────────────────────────────
+            # ── Emit: one event per task assignment ───────────────────────────
             for task, agent in tasks:
                 await append_event(
                     db=db, project_id=run.project_id, run_id=run.id,
@@ -266,19 +269,15 @@ async def _execute_run(run_id: uuid.UUID):
                     },
                     task_id=task.id,
                 )
-            await broadcast(str(run_id), "task.assigned", {
-                "task_count": len(tasks),
-                "assignments": [
-                    {"task_title": t.title, "agent_name": a.name if a else "unassigned"}
-                    for t, a in tasks
-                ],
-            })
 
             # ── Phase: Agent Execution ────────────────────────────────────────
             run.status = "agent_execution"
             run.current_phase = "agent_execution"
             await db.flush()
             await broadcast(str(run_id), "run.phase_changed", {"phase": "agent_execution"})
+
+            # Accumulated worker outputs — passed as context to each subsequent worker
+            accumulated_outputs: list[dict] = []
 
             for task, agent in tasks:
                 # Check for pause/cancel
@@ -291,6 +290,11 @@ async def _execute_run(run_id: uuid.UUID):
                     task.status = "rejected"
                     task.completed_at = datetime.now(timezone.utc)
                     continue
+
+                # ── Inject prior agent outputs into this task's context ────────
+                if accumulated_outputs:
+                    task.input_context = {"previous_task_outputs": accumulated_outputs.copy()}
+                    await db.flush()
 
                 # Reload agent with model (may have been loaded without model relationship)
                 agent_res = await db.execute(
@@ -323,20 +327,20 @@ async def _execute_run(run_id: uuid.UUID):
                         "agent_name": agent.name,
                         "agent_role": agent.authority_level,
                         "model": _model_name,
+                        "prior_context_count": len(accumulated_outputs),
                         "message": (
                             f"{agent.name} ({_model_name}) started: '{task.title}'"
+                            + (
+                                f" (building on {len(accumulated_outputs)} prior task"
+                                f"{'s' if len(accumulated_outputs) != 1 else ''})"
+                                if accumulated_outputs else ""
+                            )
                         ),
                     },
                     task_id=task.id,
                 )
-                await broadcast(str(run_id), "task.started", {
-                    "task_id": str(task.id),
-                    "task_title": task.title,
-                    "agent_name": agent.name,
-                    "model": _model_name,
-                })
 
-                # Emitter scoped to this task
+                # Emitter scoped to this task (persists + broadcasts via Redis)
                 task_emitter = _make_emitter(
                     db, run.project_id, run.id, str(agent.id), task.id
                 )
@@ -377,11 +381,17 @@ async def _execute_run(run_id: uuid.UUID):
                         },
                         task_id=task.id,
                     )
-                    await broadcast(str(run_id), "task.output_ready", {
+
+                    # ── Accumulate for subsequent workers ──────────────────────
+                    accumulated_outputs.append({
                         "task_id": str(task.id),
-                        "output_id": output["output_id"],
-                        "summary": str(out_data.get("summary", ""))[:200],
+                        "title": task.title,
+                        "summary": str(out_data.get("summary", ""))[:600],
+                        "findings": (out_data.get("findings") or [])[:6],
+                        "recommendations": (out_data.get("recommendations") or [])[:4],
+                        "risks": (out_data.get("risks") or [])[:3],
                         "confidence": out_data.get("confidence"),
+                        "model": actual_model,
                     })
 
                 except Exception as exc:
@@ -401,12 +411,189 @@ async def _execute_run(run_id: uuid.UUID):
                         },
                         task_id=task.id,
                     )
-                    await broadcast(str(run_id), "task.failed", {
-                        "task_id": str(task.id),
-                        "error": str(exc)[:200],
-                    })
 
                 await db.flush()
+
+            # ── Phase: Review ────────────────────────────────────────────────
+            reviewer_output_data: dict = {}
+            if accumulated_outputs:
+                run.status = "review"
+                run.current_phase = "review"
+                await db.flush()
+                await broadcast(str(run_id), "run.phase_changed", {"phase": "review"})
+
+                try:
+                    reviewer = await _select_agent(
+                        db=db, project_id=run.project_id, suggested_role="reviewer"
+                    )
+                    if not reviewer:
+                        reviewer = await _select_agent(
+                            db=db, project_id=run.project_id, suggested_role="worker"
+                        )
+
+                    if reviewer:
+                        await append_event(
+                            db=db, project_id=run.project_id, run_id=run.id,
+                            event_type="review.started",
+                            actor_type="agent", actor_id=str(reviewer.id),
+                            payload={
+                                "agent_name": reviewer.name,
+                                "agent_role": reviewer.authority_level,
+                                "task_count": len(accumulated_outputs),
+                                "message": (
+                                    f"{reviewer.name} is reviewing all "
+                                    f"{len(accumulated_outputs)} task output"
+                                    f"{'s' if len(accumulated_outputs) != 1 else ''}…"
+                                ),
+                            },
+                        )
+
+                        review_task = Task(
+                            project_id=run.project_id,
+                            run_id=run.id,
+                            title="Review all agent outputs",
+                            objective=(
+                                f"Review the outputs from all worker agents for this request:\n\n"
+                                f"{run.user_request}\n\n"
+                                "Assess: completeness, accuracy, consistency, gaps, and contradictions. "
+                                "Identify which findings are most reliable and which need more scrutiny. "
+                                "Your 'summary' should be a critical assessment, not a repeat of the work. "
+                                "List any deviation_flags for contradictions or quality issues."
+                            ),
+                            status="running",
+                            priority="high",
+                            input_context={"previous_task_outputs": accumulated_outputs},
+                            acceptance_criteria=["Provide critical review of all worker outputs"],
+                        )
+                        db.add(review_task)
+                        await db.flush()
+
+                        review_emitter = _make_emitter(
+                            db, run.project_id, run.id, str(reviewer.id), review_task.id
+                        )
+                        review_result = await agent_runner.execute_task(
+                            task=review_task,
+                            agent=reviewer,
+                            db=db,
+                            official_decisions=decisions,
+                            project_goal=project.goal or run.user_request,
+                            run_id=run.id,
+                            on_event=review_emitter,
+                        )
+                        review_task.status = "approved"
+                        reviewer_output_data = review_result["output"]
+
+                        await append_event(
+                            db=db, project_id=run.project_id, run_id=run.id,
+                            event_type="review.completed",
+                            actor_type="agent", actor_id=str(reviewer.id),
+                            payload={
+                                "agent_name": reviewer.name,
+                                "summary": str(reviewer_output_data.get("summary", ""))[:500],
+                                "deviation_flags": (reviewer_output_data.get("deviation_flags") or [])[:5],
+                                "confidence": reviewer_output_data.get("confidence"),
+                                "message": f"{reviewer.name} completed review",
+                            },
+                            task_id=review_task.id,
+                        )
+                        await db.flush()
+
+                except Exception as exc:
+                    logger.error("Review phase failed (non-fatal): %s", exc)
+
+            # ── Phase: Synthesis ─────────────────────────────────────────────
+            if accumulated_outputs:
+                try:
+                    await append_event(
+                        db=db, project_id=run.project_id, run_id=run.id,
+                        event_type="synthesis.started",
+                        actor_type="agent", actor_id=str(supervisor.id),
+                        payload={
+                            "agent_name": supervisor.name,
+                            "agent_role": supervisor.authority_level,
+                            "worker_count": len(accumulated_outputs),
+                            "has_review": bool(reviewer_output_data),
+                            "message": (
+                                f"{supervisor.name} is synthesizing the final answer from "
+                                f"{len(accumulated_outputs)} worker output"
+                                f"{'s' if len(accumulated_outputs) != 1 else ''}"
+                                + (" and reviewer assessment" if reviewer_output_data else "") + "…"
+                            ),
+                        },
+                    )
+
+                    synthesis_context = accumulated_outputs.copy()
+                    if reviewer_output_data:
+                        synthesis_context.append({
+                            "task_id": "review",
+                            "title": "Reviewer Assessment",
+                            "summary": str(reviewer_output_data.get("summary", ""))[:600],
+                            "findings": (reviewer_output_data.get("findings") or [])[:6],
+                            "recommendations": (reviewer_output_data.get("recommendations") or [])[:4],
+                            "risks": (reviewer_output_data.get("risks") or [])[:3],
+                            "confidence": reviewer_output_data.get("confidence"),
+                            "model": "reviewer",
+                        })
+
+                    synthesis_task = Task(
+                        project_id=run.project_id,
+                        run_id=run.id,
+                        title="Synthesize final answer",
+                        objective=(
+                            f"Synthesize all worker task outputs"
+                            + (" and the reviewer's assessment" if reviewer_output_data else "")
+                            + f" into a clear, complete final answer for the user's original request:\n\n"
+                            f"{run.user_request}\n\n"
+                            "Your 'summary' field IS the final answer shown to the user — be comprehensive "
+                            "and directly address the user's request. "
+                            "Use 'findings' for key conclusions, 'recommendations' for actionable next steps, "
+                            "and 'risks' for important caveats. "
+                            "Do NOT just repeat individual worker outputs — synthesize them into a coherent whole."
+                        ),
+                        status="running",
+                        priority="high",
+                        input_context={"previous_task_outputs": synthesis_context},
+                        acceptance_criteria=["Provide complete synthesized answer to user's request"],
+                    )
+                    db.add(synthesis_task)
+                    await db.flush()
+
+                    synthesis_emitter = _make_emitter(
+                        db, run.project_id, run.id, str(supervisor.id), synthesis_task.id
+                    )
+                    synthesis_result = await agent_runner.execute_task(
+                        task=synthesis_task,
+                        agent=supervisor,
+                        db=db,
+                        official_decisions=decisions,
+                        project_goal=project.goal or run.user_request,
+                        run_id=run.id,
+                        on_event=synthesis_emitter,
+                    )
+                    synthesis_task.status = "approved"
+                    synthesis_output = synthesis_result["output"]
+
+                    run.final_output = synthesis_output
+                    await db.flush()
+
+                    await append_event(
+                        db=db, project_id=run.project_id, run_id=run.id,
+                        event_type="synthesis.completed",
+                        actor_type="agent", actor_id=str(supervisor.id),
+                        payload={
+                            "agent_name": supervisor.name,
+                            "summary": str(synthesis_output.get("summary", ""))[:800],
+                            "findings": (synthesis_output.get("findings") or [])[:6],
+                            "recommendations": (synthesis_output.get("recommendations") or [])[:4],
+                            "confidence": synthesis_output.get("confidence"),
+                            "message": f"{supervisor.name} completed final synthesis",
+                        },
+                        task_id=synthesis_task.id,
+                    )
+                    await db.flush()
+
+                except Exception as exc:
+                    logger.error("Synthesis phase failed (non-fatal): %s", exc)
 
             # ── Phase: Completed ─────────────────────────────────────────────
             completed_count = len([t for t, _ in tasks if t.status == "output_ready"])
@@ -425,13 +612,15 @@ async def _execute_run(run_id: uuid.UUID):
                     "completed_tasks": completed_count,
                     "failed_tasks": failed_count,
                     "total_tasks": len(tasks),
+                    "has_final_output": run.final_output is not None,
+                    "run_id": str(run_id),
                     "message": (
                         f"Run complete — {completed_count}/{len(tasks)} tasks succeeded"
                         + (f", {failed_count} failed" if failed_count else "")
+                        + (" · final answer synthesized" if run.final_output else "")
                     ),
                 },
             )
-            await broadcast(str(run_id), "run.completed", {"run_id": str(run_id)})
             await close_run_stream(str(run_id))
             await db.commit()
 
@@ -448,7 +637,6 @@ async def _execute_run(run_id: uuid.UUID):
                 actor_type="service", actor_id="orchestrator",
                 payload={"error": str(exc)[:512], "message": f"Run failed: {str(exc)[:200]}"},
             )
-            await broadcast(str(run_id), "run.failed", {"error": str(exc)[:256]})
             await close_run_stream(str(run_id))
             await db.commit()
 
@@ -468,7 +656,6 @@ async def _select_agent(db, project_id: uuid.UUID, suggested_role: str = "worker
     )
     agent = result.scalar_one_or_none()
     if not agent:
-        # Fallback: any active non-supervisor agent
         result = await db.execute(
             select(Agent).where(
                 Agent.project_id == project_id,

@@ -58,6 +58,7 @@ class RunResponse(BaseModel):
     status: str
     current_phase: str | None
     error_message: str | None = None
+    final_output: dict | None = None
     created_at: datetime
     completed_at: datetime | None
 
@@ -285,21 +286,44 @@ async def stream_run_events(
     after_sequence: int = Query(default=0),
     db: AsyncSession = Depends(get_db),
 ):
-    """SSE endpoint — sends live run events. Replays missed events first."""
+    """
+    SSE endpoint — replays missed DB events then streams live events via Redis.
+
+    Wire format: every message is a plain `data: {json}\n\n` line (no named
+    `event:` prefix).  The JSON matches the RunEvent schema so the frontend
+    can dispatch by event_type inside the payload.
+    """
+    import json as _json
+
     result = await db.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    # Replay missed events
+    # Fetch missed events before the SSE subscription opens
     missed = await run_event_store.get_events(db=db, run_id=run_id, after_sequence=after_sequence)
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        import json
+        # 1. Replay committed historical events from DB
         for ev in missed:
-            yield f"event: {ev.event_type}\ndata: {json.dumps({'sequence': ev.sequence, 'payload': ev.payload})}\nid: {ev.sequence}\n\n"
-        async for data in sse_manager.subscribe(str(run_id)):
-            yield data
+            evt_dict = {
+                "id": str(ev.id),
+                "sequence": ev.sequence,
+                "event_type": ev.event_type,
+                "actor_type": ev.actor_type,
+                "actor_id": ev.actor_id,
+                "payload": ev.payload,
+                "created_at": ev.created_at.isoformat() if ev.created_at else None,
+            }
+            yield f"data: {_json.dumps(evt_dict)}\n\n"
+
+        # 2. If run is already terminal, no need to subscribe
+        if run.status in ("completed", "failed", "cancelled"):
+            return
+
+        # 3. Subscribe to Redis for live events
+        async for chunk in sse_manager.subscribe(str(run_id)):
+            yield chunk
 
     return StreamingResponse(
         event_generator(),
