@@ -1017,12 +1017,6 @@ function TaskResultCard({ output, index }: { output: TaskOutput; index: number }
 
         {/* Right side: status + chevron */}
         <div className="flex items-center gap-2 shrink-0 ml-2">
-          {output.model_name_used && (
-            <span className="hidden sm:flex items-center gap-1 text-xs text-gray-400">
-              <Cpu className="h-3 w-3" />
-              <span className="truncate max-w-[120px]">{output.model_name_used}</span>
-            </span>
-          )}
           <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap", statusColor(output.task_status))}>
             {output.task_status.replace(/_/g, " ")}
           </span>
@@ -1046,14 +1040,6 @@ function TaskResultCard({ output, index }: { output: TaskOutput; index: number }
       {/* ── Expanded body ───────────────────────────────────────────────────── */}
       {expanded && (
         <div className="bg-white border-t border-gray-100 px-4 py-4 space-y-4 text-sm">
-
-          {/* Full objective */}
-          <section>
-            <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
-              <FileText className="h-3.5 w-3.5" /> Objective
-            </h4>
-            <p className="text-gray-700 leading-relaxed">{output.task_objective}</p>
-          </section>
 
           {/* No output recorded */}
           {!out && !isRunning && !isPending && (
