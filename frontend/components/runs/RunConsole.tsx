@@ -963,97 +963,250 @@ function TaskResultCard({ output, index }: { output: TaskOutput; index: number }
   const [expanded, setExpanded] = useState(false);
   const out = output.output;
 
+  const isSuccess = output.task_status === "output_ready" || output.task_status === "approved";
+  const isFailed  = output.task_status === "failed" || output.task_status === "rejected";
+  const isPending = output.task_status === "pending" || output.task_status === "assigned";
+  const isRunning = output.task_status === "running";
+
   return (
     <div className={cn(
-      "border rounded-xl overflow-hidden",
-      output.task_status === "output_ready" || output.task_status === "approved" ? "border-green-200" :
-      output.task_status === "failed" || output.task_status === "rejected" ? "border-red-200" :
+      "border rounded-xl overflow-hidden transition-shadow hover:shadow-sm",
+      isSuccess ? "border-green-200" :
+      isFailed  ? "border-red-200"   :
       "border-gray-200"
     )}>
-      <div
+      {/* ── Header — always clickable ──────────────────────────────────────── */}
+      <button
+        type="button"
         className={cn(
-          "flex items-start gap-3 px-4 py-3 cursor-pointer",
-          output.task_status === "output_ready" || output.task_status === "approved" ? "bg-green-50" :
-          output.task_status === "failed" || output.task_status === "rejected" ? "bg-red-50" :
-          "bg-gray-50"
+          "w-full text-left flex items-start gap-3 px-4 py-3.5 transition-colors",
+          isSuccess ? "bg-green-50 hover:bg-green-100" :
+          isFailed  ? "bg-red-50  hover:bg-red-100"   :
+          "bg-gray-50 hover:bg-gray-100"
         )}
-        onClick={() => out && setExpanded(!expanded)}
+        onClick={() => setExpanded(!expanded)}
       >
-        <span className="text-gray-400 text-xs font-mono mt-0.5 shrink-0">{index}.</span>
+        <span className="text-gray-400 text-xs font-mono mt-0.5 shrink-0 w-5">{index}.</span>
+
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-gray-900">{output.task_title}</p>
-          <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{output.task_objective}</p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
+          {/* Title */}
+          <p className="text-sm font-semibold text-gray-900 leading-snug">{output.task_title}</p>
+
+          {/* Objective — single line collapsed, full text expanded */}
+          <p className={cn(
+            "text-xs text-gray-500 mt-0.5 leading-relaxed",
+            !expanded && "line-clamp-2"
+          )}>
+            {output.task_objective}
+          </p>
+
+          {/* Quick summary preview when collapsed and output available */}
+          {!expanded && out?.summary && (
+            <p className="text-xs text-gray-600 mt-1 line-clamp-2 italic">
+              {String(out.summary)}
+            </p>
+          )}
+
+          {/* Confidence bar below text when collapsed */}
           {output.confidence !== null && output.confidence !== undefined && (
-            <div className="flex items-center gap-1">
-              <BarChart2 className="h-3.5 w-3.5 text-gray-400" />
-              <span className="text-xs text-gray-500">{Math.round(output.confidence * 100)}%</span>
+            <div className="mt-2 max-w-[200px]">
+              <ConfidenceBar value={output.confidence} />
             </div>
           )}
-          <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium", statusColor(output.task_status))}>
+        </div>
+
+        {/* Right side: status + chevron */}
+        <div className="flex items-center gap-2 shrink-0 ml-2">
+          {output.model_name_used && (
+            <span className="hidden sm:flex items-center gap-1 text-xs text-gray-400">
+              <Cpu className="h-3 w-3" />
+              <span className="truncate max-w-[120px]">{output.model_name_used}</span>
+            </span>
+          )}
+          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap", statusColor(output.task_status))}>
             {output.task_status.replace(/_/g, " ")}
           </span>
-          {out && (expanded ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />)}
+          <span className="text-gray-400">
+            {expanded
+              ? <ChevronDown className="h-4 w-4" />
+              : <ChevronRight className="h-4 w-4" />}
+          </span>
         </div>
-      </div>
+      </button>
 
-      {!out && (
-        <div className="px-4 py-3 text-xs text-gray-400 flex items-center gap-1.5">
-          {output.task_status === "running" ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Agent is processing…</> :
-           output.task_status === "pending" || output.task_status === "assigned" ? <><Clock className="h-3.5 w-3.5" />Waiting…</> :
-           <><AlertCircle className="h-3.5 w-3.5" />No output recorded</>}
+      {/* ── Pending / running state ─────────────────────────────────────────── */}
+      {(isRunning || isPending) && (
+        <div className="px-4 py-2.5 text-xs text-gray-400 flex items-center gap-1.5 border-t border-gray-100">
+          {isRunning
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />Agent is processing this task…</>
+            : <><Clock className="h-3.5 w-3.5" />Waiting to be assigned…</>}
         </div>
       )}
 
-      {expanded && out && (
-        <div className="bg-white px-4 py-3 space-y-3 text-sm">
-          {out.summary && (
-            <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><FileText className="h-3.5 w-3.5" />Summary</h4>
-              <p className="text-gray-700 leading-relaxed">{String(out.summary)}</p>
-            </section>
-          )}
-          {output.confidence !== null && output.confidence !== undefined && (
-            <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><BarChart2 className="h-3.5 w-3.5" />Confidence</h4>
-              <ConfidenceBar value={output.confidence} />
-            </section>
-          )}
-          {Array.isArray(out.findings) && out.findings.length > 0 && (
-            <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><Lightbulb className="h-3.5 w-3.5" />Findings</h4>
-              <ul className="space-y-1">{(out.findings as string[]).map((f, i) => <li key={i} className="flex items-start gap-1.5 text-gray-700"><span className="text-blue-400 shrink-0 mt-0.5">›</span>{f}</li>)}</ul>
-            </section>
-          )}
-          {Array.isArray(out.recommendations) && out.recommendations.length > 0 && (
-            <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Recommendations</h4>
-              <ul className="space-y-1">{(out.recommendations as string[]).map((r, i) => <li key={i} className="flex items-start gap-1.5 text-gray-700"><span className="text-green-500 shrink-0 mt-0.5">✓</span>{r}</li>)}</ul>
-            </section>
-          )}
-          {Array.isArray(out.risks) && out.risks.length > 0 && (
-            <section>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 flex items-center gap-1"><ShieldAlert className="h-3.5 w-3.5" />Risks</h4>
-              <ul className="space-y-1">{(out.risks as string[]).map((r, i) => <li key={i} className="flex items-start gap-1.5 text-gray-700"><span className="text-red-400 shrink-0 mt-0.5">⚠</span>{r}</li>)}</ul>
-            </section>
-          )}
-          {output.deviation_flags?.length > 0 && (
-            <section>
-              <h4 className="text-xs font-semibold text-amber-600 uppercase tracking-wide mb-1 flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" />Deviation Flags</h4>
-              <ul className="space-y-1">{output.deviation_flags.map((f, i) => <li key={i} className="text-amber-700 flex items-start gap-1.5"><span className="shrink-0">!</span>{f}</li>)}</ul>
-            </section>
-          )}
-          {(out.needs_review || out.needs_clarification) && (
-            <div className="flex gap-2">
-              {out.needs_review && <span className="flex items-center gap-1 text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded-full"><Info className="h-3 w-3" />Needs review</span>}
-              {out.needs_clarification && <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full"><MessageSquare className="h-3 w-3" />Needs clarification</span>}
+      {/* ── Expanded body ───────────────────────────────────────────────────── */}
+      {expanded && (
+        <div className="bg-white border-t border-gray-100 px-4 py-4 space-y-4 text-sm">
+
+          {/* Full objective */}
+          <section>
+            <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+              <FileText className="h-3.5 w-3.5" /> Objective
+            </h4>
+            <p className="text-gray-700 leading-relaxed">{output.task_objective}</p>
+          </section>
+
+          {/* No output recorded */}
+          {!out && !isRunning && !isPending && (
+            <div className="flex items-center gap-1.5 text-xs text-gray-400 py-1">
+              <AlertCircle className="h-3.5 w-3.5" /> No output recorded for this task
             </div>
           )}
-          <div className="flex items-center gap-3 pt-1 border-t text-xs text-gray-400">
-            {output.model_name_used && <span className="flex items-center gap-1"><Cpu className="h-3 w-3" />{output.model_name_used}</span>}
-            {output.output_created_at && <span>{formatRelativeTime(output.output_created_at)}</span>}
-          </div>
+
+          {out && (
+            <>
+              {/* Summary */}
+              {out.summary && (
+                <section>
+                  <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <FileText className="h-3.5 w-3.5" /> Summary
+                  </h4>
+                  <p className="text-gray-800 leading-relaxed">{String(out.summary)}</p>
+                </section>
+              )}
+
+              {/* Confidence */}
+              {output.confidence !== null && output.confidence !== undefined && (
+                <section>
+                  <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <BarChart2 className="h-3.5 w-3.5" /> Confidence
+                  </h4>
+                  <ConfidenceBar value={output.confidence} />
+                </section>
+              )}
+
+              {/* Findings */}
+              {Array.isArray(out.findings) && out.findings.length > 0 && (
+                <section>
+                  <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <Lightbulb className="h-3.5 w-3.5" /> Findings
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {(out.findings as string[]).map((f, i) => (
+                      <li key={i} className="flex items-start gap-2 text-gray-700">
+                        <span className="text-blue-400 shrink-0 mt-0.5 font-bold">›</span>
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {/* Recommendations */}
+              {Array.isArray(out.recommendations) && out.recommendations.length > 0 && (
+                <section>
+                  <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Recommendations
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {(out.recommendations as string[]).map((r, i) => (
+                      <li key={i} className="flex items-start gap-2 text-gray-700">
+                        <span className="text-green-500 shrink-0 mt-0.5">✓</span>
+                        <span>{r}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {/* Risks */}
+              {Array.isArray(out.risks) && out.risks.length > 0 && (
+                <section>
+                  <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <ShieldAlert className="h-3.5 w-3.5" /> Risks
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {(out.risks as string[]).map((r, i) => (
+                      <li key={i} className="flex items-start gap-2 text-gray-700">
+                        <span className="text-red-400 shrink-0 mt-0.5">⚠</span>
+                        <span>{r}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {/* Assumptions */}
+              {Array.isArray(out.assumptions) && out.assumptions.length > 0 && (
+                <section>
+                  <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <Info className="h-3.5 w-3.5" /> Assumptions
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {(out.assumptions as string[]).map((a, i) => (
+                      <li key={i} className="flex items-start gap-2 text-gray-600">
+                        <span className="text-gray-400 shrink-0 mt-0.5">·</span>
+                        <span>{a}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {/* Deviation flags */}
+              {output.deviation_flags?.length > 0 && (
+                <section className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+                  <h4 className="text-xs font-semibold text-amber-700 uppercase tracking-wide mb-1.5 flex items-center gap-1">
+                    <AlertTriangle className="h-3.5 w-3.5" /> Deviation Flags
+                  </h4>
+                  <ul className="space-y-1">
+                    {output.deviation_flags.map((f, i) => (
+                      <li key={i} className="text-amber-800 flex items-start gap-1.5 text-xs">
+                        <span className="shrink-0 font-bold">!</span>{f}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {/* needs_review / needs_clarification badges */}
+              {(out.needs_review || out.needs_clarification) && (
+                <div className="flex gap-2 flex-wrap">
+                  {out.needs_review && (
+                    <span className="flex items-center gap-1 text-xs bg-amber-100 text-amber-700 px-2.5 py-1 rounded-full border border-amber-200">
+                      <Info className="h-3 w-3" /> Needs review
+                    </span>
+                  )}
+                  {out.needs_clarification && (
+                    <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2.5 py-1 rounded-full border border-blue-200">
+                      <MessageSquare className="h-3 w-3" /> Needs clarification
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Footer: model + time */}
+              <div className="flex items-center gap-4 pt-2 border-t border-gray-100 text-xs text-gray-400">
+                {output.model_name_used && (
+                  <span className="flex items-center gap-1">
+                    <Cpu className="h-3 w-3" /> {output.model_name_used}
+                  </span>
+                )}
+                {output.output_created_at && (
+                  <span>{formatRelativeTime(output.output_created_at)}</span>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Collapse button */}
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="w-full flex items-center justify-center gap-1 text-xs text-gray-400 hover:text-gray-600 py-1 transition-colors"
+          >
+            <ChevronDown className="h-3.5 w-3.5 rotate-180" />
+            Collapse
+          </button>
         </div>
       )}
     </div>
