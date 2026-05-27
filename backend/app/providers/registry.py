@@ -50,6 +50,13 @@ class ProviderRegistry:
                 from app.providers.openai_adapter import OpenAIAdapter
                 # Local models (Ollama, vLLM) expose OpenAI-compatible API
                 return OpenAIAdapter(api_key=api_key or "local", base_url=base_url)
+            case "deepseek":
+                from app.providers.openai_adapter import OpenAIAdapter
+                # DeepSeek exposes an OpenAI-compatible API
+                return OpenAIAdapter(
+                    api_key=api_key,
+                    base_url=base_url or "https://api.deepseek.com/v1",
+                )
             case _:
                 raise ValueError(f"Unsupported provider type: {provider.provider_type}")
 

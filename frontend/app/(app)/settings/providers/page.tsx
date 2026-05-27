@@ -5,14 +5,14 @@ import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft, Plus, Settings, Database, X, Loader2, Info,
-  ChevronDown, ChevronUp, Cpu, Sparkles, Bot, Server,
+  ChevronDown, ChevronUp, Cpu, Sparkles, Bot, Server, Zap,
 } from "lucide-react";
 import { providers, type ModelProvider } from "@/lib/api";
 import { ProviderHealthCard } from "@/components/system/ProviderHealthCard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
-const PROVIDER_TYPES = ["openai", "anthropic", "gemini", "local"] as const;
+const PROVIDER_TYPES = ["openai", "anthropic", "gemini", "deepseek", "local"] as const;
 
 const PROVIDER_META: Record<string, {
   base_url: string;
@@ -41,6 +41,13 @@ const PROVIDER_META: Record<string, {
     icon: <Cpu className="h-5 w-5" />,
     color: "border-blue-300 bg-blue-50 text-blue-700",
     placeholder: "AIza...",
+  },
+  deepseek: {
+    base_url: "https://api.deepseek.com/v1",
+    note: "DeepSeek Chat and Reasoner (R1). Uses OpenAI-compatible API.",
+    icon: <Zap className="h-5 w-5" />,
+    color: "border-violet-300 bg-violet-50 text-violet-700",
+    placeholder: "sk-...",
   },
   local: {
     base_url: "http://localhost:11434",
@@ -183,7 +190,8 @@ export default function ProvidersPage() {
                 <label className="block text-sm font-semibold text-gray-700 mb-3">
                   Provider type
                 </label>
-                <div className="grid grid-cols-2 gap-2.5">
+                {/* 3-column grid; last item (local) spans full width on its own row */}
+                <div className="grid grid-cols-3 gap-2">
                   {PROVIDER_TYPES.map((type) => {
                     const m = PROVIDER_META[type];
                     const selected = form.provider_type === type;
@@ -193,16 +201,19 @@ export default function ProvidersPage() {
                         type="button"
                         onClick={() => setProviderType(type)}
                         className={cn(
-                          "flex items-center gap-3 px-4 py-3 rounded-xl border-2 text-left transition",
+                          "flex flex-col items-center gap-1.5 px-3 py-3 rounded-xl border-2 transition",
+                          type === "local" && "col-span-3",  // local spans full row
                           selected
                             ? `${m.color} border-current`
-                            : "border-gray-200 hover:border-gray-300 text-gray-600 bg-white hover:bg-gray-50"
+                            : "border-gray-200 hover:border-gray-300 text-gray-600 bg-white hover:bg-gray-50",
+                          type === "local" && selected ? m.color : "",
+                          type === "local" && !selected ? "flex-row justify-center gap-2" : ""
                         )}
                       >
-                        <span className={cn("shrink-0", selected ? "" : "opacity-50")}>
+                        <span className={cn("shrink-0", selected ? "" : "opacity-40", type === "local" ? "" : "")}>
                           {m.icon}
                         </span>
-                        <span className="text-sm font-medium capitalize">{type}</span>
+                        <span className="text-xs font-semibold capitalize">{type}</span>
                       </button>
                     );
                   })}
