@@ -130,9 +130,16 @@ async def _execute_run(run_id: uuid.UUID):
                 db=db, project_id=run.project_id, run_id=run.id,
                 event_type="plan.created",
                 actor_type="agent", actor_id=str(supervisor.id),
-                payload={"task_count": len(task_plans)},
+                payload={
+                    "task_count": len(task_plans),
+                    "task_titles": [
+                        str(tp.get("title", tp) if isinstance(tp, dict) else tp)[:80]
+                        for tp in task_plans[:10]
+                    ],
+                    "agent_name": supervisor.name,
+                },
             )
-            await broadcast(str(run_id), "plan.created", {"task_count": len(task_plans)})
+            await broadcast(str(run_id), "plan.created", {"task_count": len(task_plans), "agent_name": supervisor.name})
 
             # ── Phase: Task Assignment ────────────────────────────────────────
             run.status = "task_assignment"
@@ -204,16 +211,49 @@ async def _execute_run(run_id: uuid.UUID):
 
                 task.status = "running"
                 await db.flush()
+
+                # Resolve model name for richer event payloads
+                from app.models.model import Model as ModelOrm
+                model_res = await db.execute(
+                    select(ModelOrm).where(ModelOrm.id == agent.model_id)
+                )
+                _model_orm = model_res.scalar_one_or_none()
+                _model_name = _model_orm.model_name if _model_orm else "unknown"
+
                 await append_event(
                     db=db, project_id=run.project_id, run_id=run.id,
                     event_type="task.started",
                     actor_type="agent", actor_id=str(agent.id),
-                    payload={"task_id": str(task.id), "agent_name": agent.name},
+                    payload={
+                        "task_id": str(task.id),
+                        "task_title": task.title,
+                        "agent_name": agent.name,
+                        "agent_role": agent.role,
+                        "model": _model_name,
+                    },
                     task_id=task.id,
                 )
                 await broadcast(
                     str(run_id), "task.started",
-                    {"task_id": str(task.id), "agent_name": agent.name}
+                    {"task_id": str(task.id), "task_title": task.title, "agent_name": agent.name, "model": _model_name}
+                )
+
+                # Emit a "working" heartbeat so the UI can show the agent is actively processing
+                await append_event(
+                    db=db, project_id=run.project_id, run_id=run.id,
+                    event_type="agent.working",
+                    actor_type="agent", actor_id=str(agent.id),
+                    payload={
+                        "task_id": str(task.id),
+                        "task_title": task.title,
+                        "agent_name": agent.name,
+                        "message": f"{agent.name} ({_model_name}) is processing: {task.title}",
+                    },
+                    task_id=task.id,
+                )
+                await broadcast(
+                    str(run_id), "agent.working",
+                    {"task_id": str(task.id), "agent_name": agent.name, "message": f"Processing: {task.title}"}
                 )
 
                 try:
@@ -228,16 +268,33 @@ async def _execute_run(run_id: uuid.UUID):
                     task.status = "output_ready"
                     task.completed_at = datetime.now(timezone.utc)
 
+                    out_data = output["output"]
+                    actual_model = output["response"].model if output.get("response") else _model_name
+
                     await append_event(
                         db=db, project_id=run.project_id, run_id=run.id,
                         event_type="task.output_ready",
                         actor_type="agent", actor_id=str(agent.id),
-                        payload={"task_id": str(task.id), "output_id": output["output_id"]},
+                        payload={
+                            "task_id": str(task.id),
+                            "task_title": task.title,
+                            "output_id": output["output_id"],
+                            "summary": str(out_data.get("summary", ""))[:300],
+                            "confidence": out_data.get("confidence"),
+                            "needs_review": out_data.get("needs_review", False),
+                            "model": actual_model,
+                            "findings_count": len(out_data.get("findings", [])),
+                        },
                         task_id=task.id,
                     )
                     await broadcast(
                         str(run_id), "task.output_ready",
-                        {"task_id": str(task.id), "output_id": output["output_id"]}
+                        {
+                            "task_id": str(task.id),
+                            "output_id": output["output_id"],
+                            "summary": str(out_data.get("summary", ""))[:200],
+                            "confidence": out_data.get("confidence"),
+                        }
                     )
 
                 except Exception as exc:
@@ -260,11 +317,18 @@ async def _execute_run(run_id: uuid.UUID):
             run.completed_at = datetime.now(timezone.utc)
             await db.flush()
 
+            completed_count = len([t for t in tasks if t.status == "output_ready"])
+            failed_count = len([t for t in tasks if t.status in ("rejected", "failed")])
             await append_event(
                 db=db, project_id=run.project_id, run_id=run.id,
                 event_type="run.completed",
                 actor_type="service", actor_id="orchestrator",
-                payload={"completed_tasks": len([t for t in tasks if t.status == "output_ready"])},
+                payload={
+                    "completed_tasks": completed_count,
+                    "failed_tasks": failed_count,
+                    "total_tasks": len(tasks),
+                    "message": f"Run complete — {completed_count}/{len(tasks)} tasks succeeded",
+                },
             )
             await broadcast(str(run_id), "run.completed", {"run_id": str(run_id)})
             await close_run_stream(str(run_id))
