@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AgentOS — User Guide</title>
+<style>
+  /* ── Reset & Base ────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.7;
+    color: #1a1a2e;
+    background: #fff;
+  }
+
+  /* ── Page Layout ─────────────────────────────────────────────── */
+  @page {
+    size: A4;
+    margin: 22mm 20mm 22mm 22mm;
+    @bottom-center {
+      content: "AgentOS User Guide  ·  Page " counter(page) " of " counter(pages);
+      font-size: 8pt;
+      color: #888;
+    }
+  }
+
+  /* ── Cover Page ──────────────────────────────────────────────── */
+  .cover {
+    page: cover;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 240mm;
+    text-align: center;
+    page-break-after: always;
+  }
+  .cover-logo {
+    width: 72px; height: 72px;
+    background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+    border-radius: 20px;
+    display: flex; align-items: center; justify-content: center;
+    margin: 0 auto 24px;
+    font-size: 36px; color: #fff; font-weight: 900;
+  }
+  .cover h1 { font-size: 38pt; font-weight: 800; color: #1e40af; margin-bottom: 6px; letter-spacing: -1px; }
+  .cover h2 { font-size: 17pt; font-weight: 400; color: #64748b; margin-bottom: 32px; }
+  .cover-meta { font-size: 10pt; color: #94a3b8; line-height: 2; }
+  .cover-divider { width: 60px; height: 4px; background: linear-gradient(90deg,#3b82f6,#6366f1); border-radius: 2px; margin: 28px auto; }
+  .cover-tagline { font-size: 13pt; color: #475569; max-width: 380px; margin: 0 auto; font-style: italic; }
+
+  @page cover { @bottom-center { content: none; } }
+
+  /* ── TOC ─────────────────────────────────────────────────────── */
+  .toc { page-break-after: always; padding-top: 8mm; }
+  .toc h2 { font-size: 20pt; font-weight: 700; color: #1e40af; margin-bottom: 20px; border-bottom: 3px solid #e0e7ff; padding-bottom: 8px; }
+  .toc-section { margin-bottom: 4px; }
+  .toc-section a { text-decoration: none; color: #374151; font-size: 10.5pt; }
+  .toc-section a:hover { color: #2563eb; }
+  .toc-h1 { font-weight: 700; font-size: 11pt; color: #1e40af; margin-top: 10px; margin-bottom: 2px; }
+  .toc-h2 { padding-left: 16px; color: #4b5563; font-size: 10pt; }
+  .toc-h3 { padding-left: 32px; color: #6b7280; font-size: 9.5pt; }
+  .toc-num { display: inline-block; min-width: 28px; color: #94a3b8; font-size: 9pt; }
+
+  /* ── Section headings ────────────────────────────────────────── */
+  h1.chapter {
+    font-size: 22pt; font-weight: 800; color: #1e40af;
+    margin: 0 0 6px 0; padding: 0;
+    border-bottom: none;
+    page-break-before: always;
+    padding-top: 4mm;
+  }
+  h1.chapter:first-of-type { page-break-before: avoid; }
+  .chapter-subtitle { font-size: 12pt; color: #64748b; margin-bottom: 22px; font-weight: 400; }
+  .chapter-rule { height: 3px; background: linear-gradient(90deg, #3b82f6 0%, #e0e7ff 100%); border: none; border-radius: 2px; margin-bottom: 24px; }
+
+  h2 { font-size: 14pt; font-weight: 700; color: #1e3a8a; margin: 22px 0 8px; }
+  h3 { font-size: 11.5pt; font-weight: 600; color: #1d4ed8; margin: 16px 0 6px; }
+  h4 { font-size: 10.5pt; font-weight: 600; color: #374151; margin: 12px 0 4px; }
+
+  /* ── Body text ───────────────────────────────────────────────── */
+  p { margin-bottom: 10px; }
+  strong { font-weight: 700; }
+  em { font-style: italic; }
+
+  /* ── Lists ───────────────────────────────────────────────────── */
+  ul, ol { margin: 8px 0 12px 22px; }
+  li { margin-bottom: 4px; }
+  li > ul, li > ol { margin-top: 4px; margin-bottom: 4px; }
+
+  /* ── Code + inline code ──────────────────────────────────────── */
+  code {
+    font-family: "Consolas", "Menlo", monospace;
+    font-size: 9.5pt;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: #1d4ed8;
+  }
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    font-family: "Consolas", "Menlo", monospace;
+    font-size: 9pt;
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin: 12px 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+    page-break-inside: avoid;
+  }
+  pre code { background: transparent; border: none; color: inherit; padding: 0; }
+
+  /* ── Callout boxes ───────────────────────────────────────────── */
+  .callout {
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin: 14px 0;
+    page-break-inside: avoid;
+    border-left: 4px solid;
+  }
+  .callout-icon { font-size: 13pt; margin-right: 6px; }
+  .callout-title { font-weight: 700; font-size: 10.5pt; margin-bottom: 4px; }
+  .callout.info    { background: #eff6ff; border-color: #3b82f6; color: #1e3a8a; }
+  .callout.tip     { background: #f0fdf4; border-color: #22c55e; color: #14532d; }
+  .callout.warning { background: #fffbeb; border-color: #f59e0b; color: #78350f; }
+  .callout.danger  { background: #fef2f2; border-color: #ef4444; color: #7f1d1d; }
+
+  /* ── Step sequence ───────────────────────────────────────────── */
+  .steps { counter-reset: step-counter; margin: 16px 0; }
+  .step {
+    display: flex;
+    gap: 14px;
+    margin-bottom: 16px;
+    page-break-inside: avoid;
+  }
+  .step-num {
+    counter-increment: step-counter;
+    min-width: 30px; height: 30px;
+    background: #3b82f6;
+    color: #fff;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 10pt;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .step-num::before { content: counter(step-counter); }
+  .step-body { flex: 1; }
+  .step-body strong { display: block; font-size: 10.5pt; margin-bottom: 3px; color: #1e3a8a; }
+
+  /* ── Field table ─────────────────────────────────────────────── */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5pt;
+    margin: 12px 0 16px;
+    page-break-inside: avoid;
+  }
+  thead th {
+    background: #1e3a8a;
+    color: #fff;
+    padding: 7px 10px;
+    text-align: left;
+    font-weight: 600;
+  }
+  tbody tr:nth-child(even) td { background: #f8fafc; }
+  tbody td { padding: 6px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  tbody td:first-child { font-weight: 600; white-space: nowrap; }
+
+  /* ── Screen / UI label ───────────────────────────────────────── */
+  .ui { display: inline-block; background: #dbeafe; color: #1e3a8a; border-radius: 4px; padding: 1px 7px; font-size: 9pt; font-weight: 600; }
+  .pill { display: inline-block; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 20px; padding: 1px 8px; font-size: 9pt; }
+  .badge-blue   { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
+  .badge-green  { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+  .badge-amber  { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+  .badge-red    { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+  .badge-purple { background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe; }
+
+  /* ── Flow diagram (text-art) ─────────────────────────────────── */
+  .flow {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 16px 20px;
+    font-family: "Consolas", monospace;
+    font-size: 9pt;
+    line-height: 1.9;
+    margin: 14px 0;
+    color: #334155;
+    page-break-inside: avoid;
+  }
+
+  /* ── Grid layout ─────────────────────────────────────────────── */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+  .card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    page-break-inside: avoid;
+  }
+  .card h4 { margin: 0 0 4px; color: #1e3a8a; font-size: 10pt; }
+  .card p  { margin: 0; font-size: 9.5pt; color: #475569; }
+
+  /* ── Dividers ────────────────────────────────────────────────── */
+  .section-rule { height: 1px; background: #e2e8f0; border: none; margin: 20px 0; }
+
+  /* ── Misc ────────────────────────────────────────────────────── */
+  .text-muted { color: #6b7280; font-size: 9.5pt; }
+  .page-break { page-break-after: always; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════════════ COVER -->
+<div class="cover" style="page: cover;">
+  <div class="cover-logo">A</div>
+  <h1>AgentOS</h1>
+  <h2>Complete User Guide</h2>
+  <div class="cover-divider"></div>
+  <p class="cover-tagline">"Build, run, and supervise production-grade multi-agent AI teams — with full human oversight."</p>
+  <div class="cover-divider"></div>
+  <div class="cover-meta">
+    Version 0.1.0 &nbsp;·&nbsp; May 2026<br/>
+    Platform: <strong>http://localhost:3000</strong><br/>
+    API Docs: <strong>http://localhost:8000/docs</strong>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════ TOC -->
+<div class="toc">
+  <h2>Table of Contents</h2>
+
+  <div class="toc-section toc-h1">1 &nbsp; Platform Overview</div>
+  <div class="toc-section toc-h2"><span class="toc-num">1.1</span> What is AgentOS?</div>
+  <div class="toc-section toc-h2"><span class="toc-num">1.2</span> Core Concepts</div>
+  <div class="toc-section toc-h2"><span class="toc-num">1.3</span> End-to-End Flow</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">2 &nbsp; Getting Started</div>
+  <div class="toc-section toc-h2"><span class="toc-num">2.1</span> Create Your Account</div>
+  <div class="toc-section toc-h2"><span class="toc-num">2.2</span> Log In</div>
+  <div class="toc-section toc-h2"><span class="toc-num">2.3</span> App Shell & Navigation</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">3 &nbsp; Configuring AI Providers</div>
+  <div class="toc-section toc-h2"><span class="toc-num">3.1</span> Add a Provider</div>
+  <div class="toc-section toc-h2"><span class="toc-num">3.2</span> Register Models</div>
+  <div class="toc-section toc-h2"><span class="toc-num">3.3</span> Provider Health & Circuit Breaker</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">4 &nbsp; Projects</div>
+  <div class="toc-section toc-h2"><span class="toc-num">4.1</span> Create a Project</div>
+  <div class="toc-section toc-h2"><span class="toc-num">4.2</span> Project Dashboard Overview</div>
+  <div class="toc-section toc-h2"><span class="toc-num">4.3</span> Delete a Project</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">5 &nbsp; Agents</div>
+  <div class="toc-section toc-h2"><span class="toc-num">5.1</span> Authority Levels</div>
+  <div class="toc-section toc-h2"><span class="toc-num">5.2</span> Create an Agent</div>
+  <div class="toc-section toc-h2"><span class="toc-num">5.3</span> Edit an Agent / Prompt Versioning</div>
+  <div class="toc-section toc-h2"><span class="toc-num">5.4</span> Delete an Agent</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">6 &nbsp; Runs</div>
+  <div class="toc-section toc-h2"><span class="toc-num">6.1</span> Start a Run</div>
+  <div class="toc-section toc-h2"><span class="toc-num">6.2</span> Run Console — Live Monitoring</div>
+  <div class="toc-section toc-h2"><span class="toc-num">6.3</span> Run State Machine</div>
+  <div class="toc-section toc-h2"><span class="toc-num">6.4</span> Pause, Resume, Cancel & Interrupt</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">7 &nbsp; Human-in-the-Loop (HITL) Approvals</div>
+  <div class="toc-section toc-h2"><span class="toc-num">7.1</span> What Triggers an Approval Request?</div>
+  <div class="toc-section toc-h2"><span class="toc-num">7.2</span> Approve or Reject a Request</div>
+  <div class="toc-section toc-h2"><span class="toc-num">7.3</span> Timeout Policies</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">8 &nbsp; Decisions</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">9 &nbsp; Memory</div>
+  <div class="toc-section toc-h2"><span class="toc-num">9.1</span> Memory Statuses</div>
+  <div class="toc-section toc-h2"><span class="toc-num">9.2</span> Searching Memory</div>
+  <div class="toc-section toc-h2"><span class="toc-num">9.3</span> Promote & Archive</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">10 &nbsp; Team Management</div>
+  <div class="toc-section toc-h2"><span class="toc-num">10.1</span> Project Roles</div>
+  <div class="toc-section toc-h2"><span class="toc-num">10.2</span> Invite a Member</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">11 &nbsp; Webhooks</div>
+
+  <div class="toc-section toc-h1" style="margin-top:8px;">12 &nbsp; Troubleshooting & FAQs</div>
+</div>
+
+<!-- ═══════════════════════════════════════════ CHAPTER 1: OVERVIEW -->
+<h1 class="chapter">1 &nbsp; Platform Overview</h1>
+<p class="chapter-subtitle">What AgentOS is, the vocabulary it uses, and how everything connects</p>
+<hr class="chapter-rule"/>
+
+<h2>1.1 &nbsp; What is AgentOS?</h2>
+<p>
+AgentOS is a <strong>production-grade multi-agent orchestration platform</strong>. You define a team of AI agents,
+each with a distinct role and authority level, assign them to a project, and give the team a goal.
+AgentOS then manages the full execution lifecycle: planning, task delegation, output review, human approvals,
+decisions, and memory — all with real-time streaming feedback in the browser.
+</p>
+<p>
+It is <strong>model-agnostic</strong>: you can mix OpenAI, Anthropic, and Google Gemini models in the same team,
+each with independent resilience settings (retry policy, circuit breaker, rate limits).
+</p>
+
+<div class="callout info">
+  <div class="callout-title">🌐 Default URLs</div>
+  <ul>
+    <li><strong>Frontend (UI):</strong> <code>http://localhost:3000</code></li>
+    <li><strong>Backend API:</strong> <code>http://localhost:8000</code></li>
+    <li><strong>Interactive API Docs:</strong> <code>http://localhost:8000/docs</code></li>
+  </ul>
+</div>
+
+<h2>1.2 &nbsp; Core Concepts</h2>
+
+<table>
+  <thead><tr><th>Term</th><th>Definition</th></tr></thead>
+  <tbody>
+    <tr><td>Project</td><td>A workspace that groups a goal, a team of agents, all runs, memory, and decisions together.</td></tr>
+    <tr><td>Agent</td><td>An AI persona with a role, authority level, system prompt, allowed tools, and an assigned model.</td></tr>
+    <tr><td>Provider</td><td>An LLM service connection (e.g. OpenAI). One provider can expose multiple models.</td></tr>
+    <tr><td>Model</td><td>A specific model entry under a provider (e.g. <em>gpt-4o-mini</em>) that agents are assigned to.</td></tr>
+    <tr><td>Run</td><td>A single execution triggered by a user request. The run progresses through phases managed by agents.</td></tr>
+    <tr><td>Task</td><td>A unit of work inside a run, assigned to a specific agent.</td></tr>
+    <tr><td>HITL Request</td><td>A Human-in-the-Loop pause — an agent asks a human to review or approve before proceeding.</td></tr>
+    <tr><td>Decision</td><td>A recorded approval or rejection of an outcome, by a human or a designated agent.</td></tr>
+    <tr><td>Memory</td><td>Persistent, searchable knowledge items derived from run outputs and promoted by users.</td></tr>
+    <tr><td>Circuit Breaker</td><td>Auto-opens when a provider fails repeatedly; protects downstream calls from cascading failures.</td></tr>
+  </tbody>
+</table>
+
+<h2>1.3 &nbsp; End-to-End Flow</h2>
+
+<div class="flow">
+  [You] Register → Create Project → Configure Provider + Models
+       ↓
+  Add Agents (Supervisor + Reviewers + Workers)
+       ↓
+  Type a goal in the Run input → Click "Run"
+       ↓
+  Orchestrator plans → assigns Tasks to Agents → Agents generate outputs
+       ↓
+  Reviewer agents audit → Decisions recorded
+       ↓
+  (if HITL triggered) → You approve or reject in the Approvals tab
+       ↓
+  Run completes → Key outputs committed to Memory
+       ↓
+  Future runs can search Memory for context
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 2: GETTING STARTED -->
+<h1 class="chapter">2 &nbsp; Getting Started</h1>
+<p class="chapter-subtitle">Create your account, log in, and orient yourself in the UI</p>
+<hr class="chapter-rule"/>
+
+<h2>2.1 &nbsp; Create Your Account</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Open the registration page</strong>
+      Navigate to <code>http://localhost:3000/register</code> or click <span class="ui">Sign up</span> on the landing page.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Fill in your details</strong>
+      <table>
+        <thead><tr><th>Field</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Display name</td><td>Your name shown in team lists (optional)</td></tr>
+          <tr><td>Email</td><td>Must be a valid email — used to log in</td></tr>
+          <tr><td>Password</td><td>Minimum 8 characters. The strength meter turns green when the password is strong enough.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Create account</span></strong>
+      On success you are logged in automatically and redirected to <code>/projects</code>.
+      A JWT access token is stored in <code>localStorage</code> and attached to every subsequent API call.
+    </div>
+  </div>
+</div>
+
+<div class="callout warning">
+  <div class="callout-title">⚠️ Password limit</div>
+  bcrypt (the hashing algorithm) truncates passwords at 72 bytes. If your password is longer, only the first 72 characters are used. Keep passwords below 72 characters to avoid surprises.
+</div>
+
+<h2>2.2 &nbsp; Log In</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Go to <code>/login</code></strong>
+      Click <span class="ui">Sign in</span> on the landing page or navigate directly.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Enter email + password and press Enter (or click <span class="ui">Sign in</span>)</strong>
+      A new JWT pair (access token 24 h, refresh token 30 d) is issued.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>You are redirected to <code>/projects</code></strong>
+      If your session expires (401 response), you are automatically redirected to <code>/login</code>.
+    </div>
+  </div>
+</div>
+
+<h2>2.3 &nbsp; App Shell &amp; Navigation</h2>
+
+<p>After logging in you see the main layout:</p>
+
+<table>
+  <thead><tr><th>Area</th><th>Description</th></tr></thead>
+  <tbody>
+    <tr><td>Left sidebar</td><td>Contains the <strong>AgentOS</strong> logo, navigation links (Projects, Settings → Providers), and your name + sign-out button at the bottom.</td></tr>
+    <tr><td>Main area</td><td>Changes based on the current route. The bulk of your work happens here.</td></tr>
+  </tbody>
+</table>
+
+<div class="callout tip">
+  <div class="callout-title">💡 Quick navigation</div>
+  The sidebar link <strong>Projects</strong> takes you to your project list. To jump into a specific project, click its card. All project sub-pages (runs, agents, approvals…) live under the project detail header.
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 3: PROVIDERS -->
+<h1 class="chapter">3 &nbsp; Configuring AI Providers</h1>
+<p class="chapter-subtitle">Connect your LLM API keys before creating agents — agents need an assigned model</p>
+<hr class="chapter-rule"/>
+
+<div class="callout warning">
+  <div class="callout-title">⚠️ Do this first!</div>
+  Agents require a model to run. You must add at least one provider and register at least one model before you can create an agent. Skip this step and the agent form's <em>Create agent</em> button stays disabled.
+</div>
+
+<h2>3.1 &nbsp; Add a Provider</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Go to Settings → Providers</strong>
+      Click <span class="ui">Settings</span> in the sidebar, then <span class="ui">Providers</span>.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Add Provider</span></strong>
+      A form opens. Fill in:
+      <table>
+        <thead><tr><th>Field</th><th>Required</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Name</td><td>Yes</td><td>Human-readable label, e.g. <em>OpenAI Production</em></td></tr>
+          <tr><td>Provider type</td><td>Yes</td><td><code>openai</code> | <code>anthropic</code> | <code>gemini</code> | <code>local</code> | <code>openrouter</code></td></tr>
+          <tr><td>Auth type</td><td>Yes</td><td>Usually <code>api_key</code></td></tr>
+          <tr><td>Secret ref</td><td>Yes</td><td>Name of the environment variable that holds the API key, e.g. <code>OPENAI_API_KEY</code>. The backend reads this env var at call time.</td></tr>
+          <tr><td>Base URL</td><td>No</td><td>Override for self-hosted or proxy endpoints</td></tr>
+          <tr><td>Retry policy</td><td>No</td><td>JSON: <code>max_attempts</code>, <code>initial_backoff_ms</code>, <code>backoff_multiplier</code></td></tr>
+          <tr><td>Circuit breaker</td><td>No</td><td>JSON: <code>failure_threshold</code> (default 5), <code>cooldown_seconds</code> (default 120)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Save provider</span></strong>
+      The provider appears in the list with its circuit state shown as <span class="pill badge-green">closed</span> (healthy).
+    </div>
+  </div>
+</div>
+
+<h2>3.2 &nbsp; Register Models Under a Provider</h2>
+
+<p>
+A provider connection is just a gateway. You must also register the specific models you want agents to use.
+</p>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Open the provider card and click <span class="ui">+ Add model</span></strong>
+      Or use the API: <code>POST /api/model-providers/{id}/models</code>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Fill in the model details</strong>
+      <table>
+        <thead><tr><th>Field</th><th>Example</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Model name</td><td><code>gpt-4o-mini</code></td><td>Must match the provider's actual model ID exactly</td></tr>
+          <tr><td>Display name</td><td><em>GPT-4o Mini</em></td><td>Shown in the agent form dropdown</td></tr>
+          <tr><td>Context window</td><td><code>128000</code></td><td>Tokens. Used for planning context packing.</td></tr>
+          <tr><td>Capabilities</td><td><code>{"chat": true, "function_calling": true}</code></td><td>Optional JSON flags</td></tr>
+          <tr><td>Cost profile</td><td><code>{"input_per_1k": 0.00015, "output_per_1k": 0.0006}</code></td><td>USD per 1,000 tokens</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Save — the model now appears in the agent form's model picker</strong>
+    </div>
+  </div>
+</div>
+
+<div class="callout tip">
+  <div class="callout-title">💡 Common model names by provider</div>
+  <strong>OpenAI:</strong> <code>gpt-4o</code>, <code>gpt-4o-mini</code>, <code>o1-mini</code><br/>
+  <strong>Anthropic:</strong> <code>claude-opus-4-7</code>, <code>claude-sonnet-4-6</code>, <code>claude-haiku-4-5-20251001</code><br/>
+  <strong>Gemini:</strong> <code>gemini-2.5-pro</code>, <code>gemini-2.0-flash</code>
+</div>
+
+<h2>3.3 &nbsp; Provider Health &amp; Circuit Breaker</h2>
+
+<p>Each provider has a live health card showing:</p>
+
+<table>
+  <thead><tr><th>State</th><th>Meaning</th><th>Action</th></tr></thead>
+  <tbody>
+    <tr><td><span class="pill badge-green">closed</span></td><td>Provider is healthy; calls proceed normally</td><td>—</td></tr>
+    <tr><td><span class="pill badge-amber">half-open</span></td><td>Cooldown expired; one probe request will be sent</td><td>Wait or click <span class="ui">Reset</span></td></tr>
+    <tr><td><span class="pill badge-red">open</span></td><td>Provider exceeded failure threshold; calls are blocked</td><td>Fix the API key, then click <span class="ui">Close circuit</span></td></tr>
+  </tbody>
+</table>
+
+<p>You can also click <span class="ui">Test connection</span> at any time to send a ping to the provider and view the raw response.</p>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 4: PROJECTS -->
+<h1 class="chapter">4 &nbsp; Projects</h1>
+<p class="chapter-subtitle">The top-level workspace that holds your agents, runs, memory, and team</p>
+<hr class="chapter-rule"/>
+
+<h2>4.1 &nbsp; Create a Project</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">New Project</span></strong>
+      On the <code>/projects</code> page, top-right corner.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Enter a name and goal</strong>
+      <table>
+        <thead><tr><th>Field</th><th>Required</th><th>Example</th></tr></thead>
+        <tbody>
+          <tr><td>Project name</td><td>Yes</td><td><em>Nepal Tourist App</em></td></tr>
+          <tr><td>Goal</td><td>No</td><td><em>Design and build a mobile app for tourists in Nepal</em></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Create project</span></strong>
+      You are the <strong>owner</strong> of the project. You are redirected to the project dashboard.
+    </div>
+  </div>
+</div>
+
+<h2>4.2 &nbsp; Project Dashboard Overview</h2>
+
+<p>The project detail page has a header with the project name and status, plus seven tabs:</p>
+
+<table>
+  <thead><tr><th>Tab</th><th>What you'll find</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Overview</strong></td><td>Run count, agent count, pending approvals, and the 5 most recent runs.</td></tr>
+    <tr><td><strong>Runs</strong></td><td>Full list of all runs with status badges. Click any run to open the live console.</td></tr>
+    <tr><td><strong>Agents</strong></td><td>Quick list of project agents. Link to the full Agents management page.</td></tr>
+    <tr><td><strong>Approvals</strong></td><td>All pending HITL requests. Badge count pulses when approvals are waiting.</td></tr>
+    <tr><td><strong>Decisions</strong></td><td>Approved decisions recorded from runs.</td></tr>
+    <tr><td><strong>Memory</strong></td><td>Persistent knowledge from past runs. Searchable.</td></tr>
+    <tr><td><strong>Team</strong></td><td>Current members and their roles. Invite new members here.</td></tr>
+  </tbody>
+</table>
+
+<p>
+At the top of every project page there is a <strong>Run input bar</strong>. Type your goal there and press Enter (or click <span class="ui">Run</span>) to start a new run immediately from any tab.
+</p>
+
+<h2>4.3 &nbsp; Delete a Project</h2>
+
+<div class="callout danger">
+  <div class="callout-title">🗑️ Irreversible</div>
+  Deleting a project permanently removes all runs, agents, memory, decisions, and webhooks associated with it. There is no undo.
+</div>
+
+<p>Two ways to delete:</p>
+<ul>
+  <li><strong>From the Projects list:</strong> Hover over any project card — a trash icon appears on the right. Click it, then confirm in the modal.</li>
+  <li><strong>From inside the project:</strong> Click <span class="ui">Delete</span> in the top-right corner of the project header, then confirm.</li>
+</ul>
+<p>After deletion you are automatically redirected back to <code>/projects</code>.</p>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 5: AGENTS -->
+<h1 class="chapter">5 &nbsp; Agents</h1>
+<p class="chapter-subtitle">Define the AI team members — their roles, authority, tools, and models</p>
+<hr class="chapter-rule"/>
+
+<h2>5.1 &nbsp; Authority Levels</h2>
+
+<p>Every agent has an authority level that defines how it participates in the orchestration:</p>
+
+<div class="grid2">
+  <div class="card">
+    <h4>🟣 Supervisor</h4>
+    <p>Plans the work and delegates tasks. Can make final decisions. <strong>Recommended: one per project.</strong></p>
+  </div>
+  <div class="card">
+    <h4>🔵 Reviewer</h4>
+    <p>Audits outputs from worker agents. Can request revisions. Acts as a quality gate before delivery.</p>
+  </div>
+  <div class="card">
+    <h4>⬜ Worker</h4>
+    <p>Executes specific assigned tasks. Specialised by domain (e.g. backend dev, copywriter, analyst).</p>
+  </div>
+  <div class="card">
+    <h4>🏆 Final Decider toggle</h4>
+    <p>Any agent (regardless of authority level) can be given the <em>Can make final decisions</em> flag. Only one agent should have this per project.</p>
+  </div>
+</div>
+
+<h2>5.2 &nbsp; Create an Agent</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Go to the Agents page</strong>
+      From the project dashboard, click the <span class="ui">Agents</span> tab, then <em>Manage agents →</em>. Or navigate directly to <code>/projects/{id}/agents</code>.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Add agent</span></strong>
+      The Agent Builder form slides in from the right.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Fill in Name and Role description</strong>
+      <table>
+        <thead><tr><th>Field</th><th>Example</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Agent name</td><td><em>Backend Architect</em></td><td>Short, memorable identifier</td></tr>
+          <tr><td>Role description</td><td><em>Designs REST APIs and database schemas</em></td><td>Shown in run logs; also injected into the system prompt placeholder</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Select the authority level</strong>
+      Click one of the three cards: Worker / Reviewer / Supervisor. Selected card highlights blue.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Select a model — two-step picker</strong>
+      <ol>
+        <li>In the <em>Provider</em> dropdown, pick the provider (e.g. <em>OpenAI</em>).</li>
+        <li>In the <em>Model</em> dropdown (which appears after a provider is selected), pick the model (e.g. <em>GPT-4o Mini</em>).</li>
+      </ol>
+      <div class="callout warning" style="margin-top:8px;">
+        <div class="callout-title">⚠️ Model is required</div>
+        The <em>Create agent</em> button stays disabled until a model is selected. If no providers are listed, follow the steps in Chapter 3 first.
+      </div>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Write the System Prompt</strong>
+      This is the most important field. It defines the agent's personality, expertise, and constraints.
+      A good prompt includes:
+      <ul>
+        <li>The agent's identity: <em>"You are a senior backend engineer…"</em></li>
+        <li>What it should and should not do</li>
+        <li>Output format expectations (JSON, markdown, etc.)</li>
+        <li>Any project-specific context or conventions</li>
+      </ul>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Toggle Allowed Tools (optional)</strong>
+      Click tool chips to enable: <code>web_search</code>, <code>read_file</code>, <code>write_file</code>, <code>execute_code</code>, <code>database_query</code>, <code>send_email</code>, <code>create_document</code>, <code>api_call</code>.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Set Memory access</strong>
+      <table>
+        <thead><tr><th>Level</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>No access</td><td>Agent cannot read project memory</td></tr>
+          <tr><td>Read only</td><td>Agent can search and read memory items</td></tr>
+          <tr><td>Read &amp; write</td><td>Agent can read and create new memory items</td></tr>
+          <tr><td>Full access</td><td>Agent can read, write, promote, and archive memory</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Toggle "Can make final decisions" if needed</strong>
+      Only recommended for the supervisor or a designated decider agent.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Create agent</span></strong>
+      The agent appears in the list at version v1, with the prompt hash stored for audit.
+    </div>
+  </div>
+</div>
+
+<h2>5.3 &nbsp; Edit an Agent / Prompt Versioning</h2>
+
+<p>
+Click the ⚙️ (settings) icon on any agent card to open the Agent Builder form in edit mode.
+</p>
+<p>
+<strong>Prompt versioning is automatic:</strong> every time you change the system prompt and save, a new <code>AgentPromptVersion</code> row is created and the agent's version number increments (v1 → v2 → v3…). The prompt hash is stored for each version. You can optionally type a <em>reason for change</em> field that appears when a change is detected — this creates a full audit trail.
+</p>
+
+<div class="callout tip">
+  <div class="callout-title">💡 View prompt history</div>
+  Expand any agent card using the chevron (▼) button. You'll see the system prompt preview and the list of prompt versions with their hashes and change reasons.
+</div>
+
+<h2>5.4 &nbsp; Delete an Agent</h2>
+
+<p>
+Click the 🗑️ (trash) icon on an agent card and confirm the prompt. The agent is <strong>soft-deleted</strong> (marked inactive) — existing run and task records that reference it remain intact.
+</p>
+
+<div class="callout info">
+  <div class="callout-title">ℹ️ Soft delete</div>
+  Deleted agents do not appear in the list but their data (outputs, audit log entries) is preserved for historical run records.
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 6: RUNS -->
+<h1 class="chapter">6 &nbsp; Runs</h1>
+<p class="chapter-subtitle">Trigger a goal, watch agents work in real time, and control execution</p>
+<hr class="chapter-rule"/>
+
+<h2>6.1 &nbsp; Start a Run</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Type your goal in the Run input bar</strong>
+      The bar is always visible at the top of any project page tab. Example:<br/>
+      <em>"Design the database schema and REST API for the tourist booking module"</em>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Press Enter or click <span class="ui">Run</span></strong>
+      A new run is created with status <span class="pill badge-blue">created</span> and you are navigated to the <strong>Run Console</strong> for that run.
+    </div>
+  </div>
+</div>
+
+<div class="callout tip">
+  <div class="callout-title">💡 Best practices for run goals</div>
+  <ul>
+    <li>Be specific: mention deliverables, constraints, and format expectations.</li>
+    <li>Reference memory: <em>"using the conventions from our previous architecture decisions"</em></li>
+    <li>Keep scope manageable: one well-defined goal per run tends to produce better results than large open-ended requests.</li>
+  </ul>
+</div>
+
+<h2>6.2 &nbsp; Run Console — Live Monitoring</h2>
+
+<p>
+The Run Console is a split-pane view:
+</p>
+
+<table>
+  <thead><tr><th>Pane</th><th>Description</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Left — Event Stream</strong></td><td>Real-time SSE (Server-Sent Events) feed of every event emitted by the orchestrator and agents: <em>run.started</em>, <em>task.assigned</em>, <em>agent.output</em>, <em>review.requested</em>, <em>run.completed</em>, etc. Click any event row to expand its full JSON payload.</td></tr>
+    <tr><td><strong>Right — Task Board</strong></td><td>Live list of tasks in the current run, grouped by status: pending, in-progress, completed, failed.</td></tr>
+    <tr><td><strong>Bottom — HITL Queue</strong></td><td>If a HITL approval request is pending for this run, it appears here as an inline card with the prompt, context, and Approve / Reject buttons.</td></tr>
+  </tbody>
+</table>
+
+<p>
+The event stream connects via <code>GET /api/runs/{id}/stream?token=...</code>. It reconnects automatically if the connection drops. When the run completes or fails, the stream closes itself.
+</p>
+
+<h2>6.3 &nbsp; Run State Machine</h2>
+
+<div class="flow">
+  created
+    ↓
+  planning           ← Supervisor plans tasks
+    ↓
+  plan_review        ← (optional) Reviewer audits the plan
+    ↓
+  task_assignment    ← Tasks created and assigned to agents
+    ↓
+  agent_execution    ← Workers execute; outputs streamed live
+    ↓
+  review             ← Reviewer audits each output
+    ↓
+  decision_pending   ← Waiting for approval (HITL or final-decider agent)
+    ↓
+  approved           ← Decision recorded
+    ↓
+  memory_commit      ← Key outputs stored in project Memory
+    ↓
+  completed          ← Run is done ✓
+
+  Also possible at any point:
+    → paused_by_human   (you clicked Pause)
+    → interrupted       (you sent an interrupt message)
+    → cancelled         (you clicked Cancel)
+    → failed            (unrecoverable error)
+</div>
+
+<h2>6.4 &nbsp; Pause, Resume, Cancel &amp; Interrupt</h2>
+
+<p>The Run Console toolbar has four control buttons:</p>
+
+<table>
+  <thead><tr><th>Action</th><th>When to use</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>⏸ <strong>Pause</strong></td>
+      <td>You need to review progress before agents continue</td>
+      <td>Run state → <span class="pill badge-amber">paused_by_human</span>. All agent execution stops. Click Resume to continue.</td>
+    </tr>
+    <tr>
+      <td>▶️ <strong>Resume</strong></td>
+      <td>After pausing</td>
+      <td>Run picks up from where it paused.</td>
+    </tr>
+    <tr>
+      <td>⛔ <strong>Cancel</strong></td>
+      <td>You want to abandon the run entirely</td>
+      <td>Run state → <span class="pill badge-red">cancelled</span>. Irreversible.</td>
+    </tr>
+    <tr>
+      <td>✋ <strong>Interrupt</strong></td>
+      <td>You want to inject a message mid-run (course-correction)</td>
+      <td>Opens a text field. Your message is delivered to the current agent as a human interrupt. The agent may adjust its next output accordingly.</td>
+    </tr>
+  </tbody>
+</table>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 7: HITL -->
+<h1 class="chapter">7 &nbsp; Human-in-the-Loop (HITL) Approvals</h1>
+<p class="chapter-subtitle">When agents need human judgment before proceeding</p>
+<hr class="chapter-rule"/>
+
+<h2>7.1 &nbsp; What Triggers an Approval Request?</h2>
+
+<p>
+A HITL (Human-in-the-Loop) request is created by an agent or the orchestrator whenever a decision requires explicit human sign-off. Common triggers:
+</p>
+<ul>
+  <li>A task output exceeds a cost threshold defined in the project's cost policy</li>
+  <li>An agent detects ambiguity or risk and asks for clarification</li>
+  <li>The project's <em>final_decider_type</em> is set to <code>human</code> (default)</li>
+  <li>A supervisor agent routes a decision to the HITL queue explicitly</li>
+</ul>
+
+<p>
+When a HITL request is created you will see:
+</p>
+<ul>
+  <li>The <span class="ui">Approvals</span> tab badge pulsing orange with a count</li>
+  <li>An <em>"N approval(s) pending"</em> chip in the project header</li>
+  <li>An inline card in the Run Console's bottom pane (if you have that run open)</li>
+</ul>
+
+<h2>7.2 &nbsp; Approve or Reject a Request</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Open the Approvals tab</strong>
+      Click <span class="ui">Approvals</span> in the project tabs, or click the pulsing badge.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Read the HITL card</strong>
+      Each card shows:
+      <ul>
+        <li><strong>Request type</strong> (e.g. <em>approval_required</em>, <em>clarification</em>)</li>
+        <li><strong>Prompt</strong> — what the agent is asking</li>
+        <li><strong>Context data</strong> — the agent's current output or reasoning</li>
+        <li><strong>Expiry countdown</strong> — a timer showing how long until the timeout policy kicks in</li>
+        <li><strong>Urgency indicator</strong> — turns red when &lt; 10 minutes remain</li>
+      </ul>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Approve</span> or <span class="ui">Reject</span></strong>
+      <ul>
+        <li><strong>Approve</strong> — the run resumes from the next step. The decision is recorded.</li>
+        <li><strong>Reject</strong> — the run is notified of the rejection. The agent receives the rejection and may revise or halt.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<h2>7.3 &nbsp; Timeout Policies</h2>
+
+<p>
+Every HITL request has an <code>expires_at</code> timestamp (default: 24 hours from creation). If you do not respond before expiry, the platform automatically applies one of these <strong>timeout actions</strong>:
+</p>
+
+<table>
+  <thead><tr><th>Timeout action</th><th>What happens</th></tr></thead>
+  <tbody>
+    <tr><td><code>auto_reject</code></td><td>Treats the request as rejected automatically</td></tr>
+    <tr><td><code>pause_run</code></td><td>Pauses the run and waits for a human to resume it</td></tr>
+    <tr><td><code>escalate_to_owner</code></td><td>Creates a new HITL request assigned to the project owner</td></tr>
+    <tr><td><code>fallback_to_super_agent</code></td><td>Routes the decision to the project's supervisor agent</td></tr>
+    <tr><td><code>archive_run</code></td><td>Archives the run without completing it</td></tr>
+  </tbody>
+</table>
+
+<div class="callout tip">
+  <div class="callout-title">💡 Stay notified</div>
+  The Approvals tab badge refreshes every 30 seconds. Keep the project page open in a browser tab if you expect time-sensitive approval requests.
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 8: DECISIONS -->
+<h1 class="chapter">8 &nbsp; Decisions</h1>
+<p class="chapter-subtitle">The permanent record of every approved outcome</p>
+<hr class="chapter-rule"/>
+
+<p>
+A <strong>Decision</strong> is created whenever an outcome is formally approved — either by a human (via the HITL queue) or by a designated final-decider agent.
+</p>
+
+<p>To view decisions, click the <span class="ui">Decisions</span> tab on the project dashboard. Each card shows:</p>
+
+<ul>
+  <li><strong>Decision text</strong> — the approved statement or outcome</li>
+  <li><strong>Reason</strong> — optional explanation from the decider</li>
+  <li><strong>Decider type</strong> — <code>human_user</code> or the agent ID</li>
+  <li><strong>Timestamp</strong></li>
+</ul>
+
+<div class="callout info">
+  <div class="callout-title">ℹ️ Decisions feed Memory</div>
+  Approved decisions are automatically candidates for promotion to project Memory, which future runs can search for context. This creates a knowledge flywheel — the more runs you complete, the richer the context for future agents.
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 9: MEMORY -->
+<h1 class="chapter">9 &nbsp; Memory</h1>
+<p class="chapter-subtitle">The project's persistent, searchable knowledge base</p>
+<hr class="chapter-rule"/>
+
+<h2>9.1 &nbsp; Memory Statuses</h2>
+
+<p>
+Memory items are organised by status, shown as tabs in the Memory Explorer:
+</p>
+
+<table>
+  <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><span class="pill badge-green">official</span></td><td>Promoted, trusted knowledge used by agents with memory access</td></tr>
+    <tr><td><span class="pill badge-amber">candidate</span></td><td>Suggested by a run output, awaiting human promotion</td></tr>
+    <tr><td><span class="pill badge-red">archived</span></td><td>Retained for history but no longer served to agents</td></tr>
+  </tbody>
+</table>
+
+<h2>9.2 &nbsp; Searching Memory</h2>
+
+<p>
+Use the search bar in the Memory tab to find relevant items. Enter any natural-language query. The platform returns the most relevant items (currently keyword search; vector/semantic search is on the roadmap).
+</p>
+
+<h2>9.3 &nbsp; Promote &amp; Archive</h2>
+
+<ul>
+  <li><strong>Promote</strong> — moves a <em>candidate</em> item to <em>official</em>. It will now be considered as context for future agents.</li>
+  <li><strong>Archive</strong> — moves any item to <em>archived</em>. Useful when information is outdated but you want to keep the history.</li>
+</ul>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 10: TEAM -->
+<h1 class="chapter">10 &nbsp; Team Management</h1>
+<p class="chapter-subtitle">Collaborate on a project with fine-grained role-based access</p>
+<hr class="chapter-rule"/>
+
+<h2>10.1 &nbsp; Project Roles</h2>
+
+<table>
+  <thead><tr><th>Role</th><th>Permissions</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><span class="pill badge-purple">owner</span></td>
+      <td>Full access — create/delete/manage everything. Cannot be removed. Has all permissions (<code>["*"]</code>).</td>
+    </tr>
+    <tr>
+      <td><span class="pill badge-blue">admin</span></td>
+      <td>Can manage agents, runs, webhooks, and team members. Cannot delete the project.</td>
+    </tr>
+    <tr>
+      <td><span class="pill badge-green">editor</span></td>
+      <td>Can create and manage agents and runs. Cannot manage team or delete things.</td>
+    </tr>
+    <tr>
+      <td><span class="pill badge-amber">reviewer</span></td>
+      <td>Can view everything and action HITL approvals. Cannot create agents or runs.</td>
+    </tr>
+    <tr>
+      <td><span class="pill">viewer</span></td>
+      <td>Read-only access to runs, agents, decisions, and memory.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>10.2 &nbsp; Invite a Member</h2>
+
+<div class="steps">
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Open the Team tab and click <span class="ui">Invite member</span></strong>
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Enter the member's email and select a role</strong>
+      The invitation is sent to the email address. The user must already have an account.
+    </div>
+  </div>
+  <div class="step">
+    <div class="step-num"></div>
+    <div class="step-body">
+      <strong>Click <span class="ui">Send invite</span></strong>
+      The member appears in the team list once they accept.
+    </div>
+  </div>
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 11: WEBHOOKS -->
+<h1 class="chapter">11 &nbsp; Webhooks</h1>
+<p class="chapter-subtitle">Receive real-time notifications in your own systems</p>
+<hr class="chapter-rule"/>
+
+<p>
+AgentOS can deliver HTTP POST notifications to any URL you register whenever key events happen in your project. This is useful for integrating with Slack, CI/CD pipelines, monitoring dashboards, or custom automation.
+</p>
+
+<h2>Webhook Events</h2>
+
+<table>
+  <thead><tr><th>Event</th><th>Fired when</th></tr></thead>
+  <tbody>
+    <tr><td><code>run.created</code></td><td>A new run is started</td></tr>
+    <tr><td><code>run.completed</code></td><td>A run reaches the <em>completed</em> state</td></tr>
+    <tr><td><code>run.failed</code></td><td>A run fails with an unrecoverable error</td></tr>
+    <tr><td><code>hitl.requested</code></td><td>A HITL approval request is created</td></tr>
+    <tr><td><code>hitl.resolved</code></td><td>A HITL request is approved or rejected</td></tr>
+    <tr><td><code>decision.recorded</code></td><td>A decision is formally recorded</td></tr>
+  </tbody>
+</table>
+
+<h2>Delivery &amp; Retry</h2>
+<p>
+Each delivery attempt sends a JSON POST with an <code>X-AgentOS-Signature</code> header (HMAC-SHA256 of the body using your <code>WEBHOOK_SIGNING_SECRET</code>). If delivery fails, the platform retries on an exponential schedule:
+</p>
+
+<div class="flow">
+  Attempt 1: immediately
+  Attempt 2: +60 seconds
+  Attempt 3: +5 minutes
+  Attempt 4: +15 minutes
+  Attempt 5: +1 hour
+</div>
+
+<p>
+To register a webhook endpoint, use the API directly:
+</p>
+<pre><code>POST /api/webhooks
+{
+  "url": "https://your-server.example.com/hooks/agentos",
+  "events": ["run.completed", "hitl.requested"],
+  "is_active": true
+}</code></pre>
+
+<div class="callout info">
+  <div class="callout-title">ℹ️ Webhook UI coming soon</div>
+  A Webhooks management tab in the project dashboard is on the product roadmap. For now, use the interactive API docs at <code>http://localhost:8000/docs</code>.
+</div>
+
+
+<!-- ═══════════════════════════════════════════ CHAPTER 12: TROUBLESHOOTING -->
+<h1 class="chapter">12 &nbsp; Troubleshooting &amp; FAQs</h1>
+<p class="chapter-subtitle">Common problems and how to fix them</p>
+<hr class="chapter-rule"/>
+
+<table>
+  <thead><tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>"Create agent" button is greyed out</td>
+      <td>Name, role, or model not selected</td>
+      <td>All three fields are required. If no models appear in the dropdown, add a model under Settings → Providers first.</td>
+    </tr>
+    <tr>
+      <td>Run immediately fails with "No agents"</td>
+      <td>Project has no active agents</td>
+      <td>Add at least one agent with a model assigned before starting a run.</td>
+    </tr>
+    <tr>
+      <td>Provider shows <span class="pill badge-red">open</span> circuit</td>
+      <td>API key invalid or quota exceeded</td>
+      <td>Fix the API key (ensure the correct env var is set in <code>backend/.env</code>), then click <span class="ui">Close circuit</span> on the provider card.</td>
+    </tr>
+    <tr>
+      <td>Registration returns "Email already registered"</td>
+      <td>Account already exists</td>
+      <td>Go to <code>/login</code> instead. Use password reset if forgotten (not yet in UI — use <code>POST /api/auth/reset-password</code> via API docs).</td>
+    </tr>
+    <tr>
+      <td>Logged out unexpectedly</td>
+      <td>Access token expired (24h TTL) or backend restarted</td>
+      <td>Log in again. The 401 interceptor redirects automatically.</td>
+    </tr>
+    <tr>
+      <td>HITL approval expired before I acted</td>
+      <td>Timeout policy triggered</td>
+      <td>The run was automatically handled per the configured timeout action. Check the run's event log for what action was taken. Adjust the project's HITL timeout if needed.</td>
+    </tr>
+    <tr>
+      <td>Memory search returns nothing relevant</td>
+      <td>Vector search not yet enabled; keyword search is active</td>
+      <td>Try shorter, more specific query terms. Full semantic search requires an embedding model (OpenAI <code>text-embedding-3-small</code>) — coming in a future release.</td>
+    </tr>
+    <tr>
+      <td>Run Console shows no events</td>
+      <td>SSE connection not established (network/proxy issue)</td>
+      <td>Check browser console for errors. Ensure you are not behind a proxy that buffers SSE. Try disabling any VPN or proxy and reload.</td>
+    </tr>
+    <tr>
+      <td>Docker stack fails to start</td>
+      <td>Port conflict or missing <code>.env</code></td>
+      <td>Ensure <code>backend/.env</code> exists and has <code>SECRET_KEY</code>, <code>DATABASE_URL</code>, and <code>REDIS_URL</code> set. Ports 8000, 3000, 54320, and 63790 must be free.</td>
+    </tr>
+  </tbody>
+</table>
+
+<hr class="section-rule"/>
+
+<h2>Getting the API key into the backend</h2>
+<p>
+AgentOS does not store raw API keys in the database — it reads them from environment variables at call time.
+Add your keys to <code>backend/.env</code>:
+</p>
+<pre><code>OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=sk-ant-...
+GEMINI_API_KEY=AI...
+</code></pre>
+<p>
+Then restart the backend container:
+</p>
+<pre><code>docker compose restart backend worker-runs worker-ops beat</code></pre>
+<p>
+The <strong>Secret ref</strong> field on the provider (e.g. <code>OPENAI_API_KEY</code>) must match the env var name exactly.
+</p>
+
+<hr class="section-rule" style="margin-top:32px;"/>
+<div style="text-align:center; color:#94a3b8; font-size:9pt; padding: 12px 0 4px;">
+  AgentOS v0.1.0 &nbsp;·&nbsp; This document was generated on 2026-05-27<br/>
+  For the latest updates, see the in-app API docs at <code>http://localhost:8000/docs</code>
+</div>
+
+</body>
+</html>
