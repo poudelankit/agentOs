@@ -14,6 +14,8 @@ import httpx
 
 from app.providers.base import (
     Attachment,
+    ImageGenerationRequest,
+    ImageGenerationResponse,
     ModelAdapter,
     PermanentProviderError,
     ProviderRequest,
@@ -208,6 +210,45 @@ class OpenAIAdapter(ModelAdapter):
             tool_calls=tool_calls,
             usage=usage,
             finish_reason=choice.finish_reason,
+        )
+
+    async def generate_image(
+        self, request: ImageGenerationRequest
+    ) -> ImageGenerationResponse:
+        """Generate an image using DALL-E 3 (or dall-e-2)."""
+        import httpx as _httpx
+
+        # DALL-E 3 only supports n=1; DALL-E 2 supports up to 10
+        try:
+            resp = await self._client.images.generate(
+                model=request.model,
+                prompt=request.prompt,
+                size=request.size,
+                quality=request.quality if request.model == "dall-e-3" else "standard",
+                n=1,
+                response_format="b64_json",   # get bytes back directly, avoids URL expiry
+            )
+        except self._openai.RateLimitError as exc:
+            raise TransientProviderError(str(exc), "rate_limit") from exc
+        except self._openai.APITimeoutError as exc:
+            raise TransientProviderError(str(exc), "timeout") from exc
+        except self._openai.BadRequestError as exc:
+            raise PermanentProviderError(str(exc), "bad_request") from exc
+
+        img_data = resp.data[0]
+        b64 = img_data.b64_json or ""
+        revised = getattr(img_data, "revised_prompt", None)
+
+        raw_bytes = base64.b64decode(b64) if b64 else None
+
+        return ImageGenerationResponse(
+            provider="openai",
+            model=request.model,
+            status="completed" if raw_bytes else "error",
+            image_b64=b64,
+            image_bytes=raw_bytes,
+            content_type="image/png",
+            revised_prompt=revised,
         )
 
     async def health_check(self) -> bool:

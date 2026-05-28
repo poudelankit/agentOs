@@ -2,7 +2,7 @@
  * AgentOS API client — typed wrapper around axios.
  * All API calls go through here.
  */
-import axios, { type AxiosInstance, type AxiosRequestConfig } from "axios";
+import axios, { type AxiosInstance } from "axios";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -232,6 +232,18 @@ export interface MemoryItem {
   created_at: string;
 }
 
+export interface RunArtifact {
+  id: string;
+  run_id: string;
+  task_id: string | null;
+  agent_id: string | null;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  description: string | null;
+  created_at: string;
+}
+
 export interface HitlRequest {
   id: string;
   project_id: string;
@@ -377,6 +389,25 @@ export const memory = {
     api.post(`/api/projects/${projectId}/memory/search`, { query }).then((r) => r.data),
   promote: (id: string) => api.post(`/api/memory/${id}/promote`).then((r) => r.data),
   archive: (id: string) => api.post(`/api/memory/${id}/archive`).then((r) => r.data),
+};
+
+// ── Artifacts ────────────────────────────────────────────────────────────────
+
+export const artifacts = {
+  list: (runId: string) =>
+    api.get<RunArtifact[]>(`/api/runs/${runId}/artifacts`).then((r) => r.data),
+
+  /** URL to download a single artifact (token passed as query param for direct browser links) */
+  contentUrl: (artifactId: string): string => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
+    return `${BASE_URL}/api/artifacts/${artifactId}/content?token=${token ?? ""}`;
+  },
+
+  /** URL to download all run artifacts as a ZIP */
+  zipUrl: (runId: string): string => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
+    return `${BASE_URL}/api/runs/${runId}/artifacts/zip?token=${token ?? ""}`;
+  },
 };
 
 // ── HITL ─────────────────────────────────────────────────────────────────────

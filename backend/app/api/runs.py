@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -408,6 +408,101 @@ async def list_run_outputs(run_id: uuid.UUID, db: AsyncSession = Depends(get_db)
             )
         )
     return rows
+
+
+# ── Artifact endpoints ───────────────────────────────────────────────────────
+
+class ArtifactResponse(BaseModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    task_id: uuid.UUID | None
+    agent_id: uuid.UUID | None
+    filename: str
+    content_type: str
+    size_bytes: int
+    description: str | None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/api/runs/{run_id}/artifacts", response_model=list[ArtifactResponse])
+async def list_run_artifacts(run_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """List all files produced by agents during this run."""
+    from app.models.run_artifact import RunArtifact
+    result = await db.execute(
+        select(RunArtifact).where(RunArtifact.run_id == run_id).order_by(RunArtifact.created_at)
+    )
+    return list(result.scalars().all())
+
+
+@router.get("/api/runs/{run_id}/artifacts/zip")
+async def download_artifacts_zip(
+    run_id: uuid.UUID,
+    token: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Download all run artifacts as a single ZIP file."""
+    import io
+    import zipfile
+    from pathlib import Path
+    from app.config import settings
+    from app.models.run_artifact import RunArtifact
+
+    result = await db.execute(
+        select(RunArtifact).where(RunArtifact.run_id == run_id).order_by(RunArtifact.created_at)
+    )
+    artifacts = result.scalars().all()
+
+    if not artifacts:
+        raise HTTPException(status_code=404, detail="No artifacts found for this run")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for art in artifacts:
+            file_path = Path(settings.STORAGE_LOCAL_PATH) / art.storage_path
+            if file_path.exists():
+                zf.write(file_path, arcname=art.filename)
+
+    buf.seek(0)
+    zip_bytes = buf.read()
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="run-{str(run_id)[:8]}-files.zip"',
+            "Content-Length": str(len(zip_bytes)),
+        },
+    )
+
+
+@router.get("/api/artifacts/{artifact_id}/content")
+async def get_artifact_content(
+    artifact_id: uuid.UUID,
+    token: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Serve a single artifact file for download / inline viewing."""
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    from app.config import settings
+    from app.models.run_artifact import RunArtifact
+
+    result = await db.execute(select(RunArtifact).where(RunArtifact.id == artifact_id))
+    artifact = result.scalar_one_or_none()
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+
+    file_path = Path(settings.STORAGE_LOCAL_PATH) / artifact.storage_path
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="File not found on disk")
+
+    return FileResponse(
+        path=str(file_path),
+        filename=artifact.filename,
+        media_type=artifact.content_type,
+    )
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

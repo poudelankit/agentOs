@@ -73,6 +73,31 @@ class PermanentProviderError(Exception):
         self.error_code = error_code
 
 
+@dataclass
+class ImageGenerationRequest:
+    """Request to generate an image from a text prompt."""
+    prompt: str
+    model: str = "dall-e-3"           # provider-specific image model
+    size: str = "1024x1024"
+    quality: str = "standard"         # standard | hd (OpenAI)
+    n: int = 1
+
+
+@dataclass
+class ImageGenerationResponse:
+    """Normalized response from an image generation API."""
+    provider: str
+    model: str
+    status: str                        # completed | error
+    # One of these will be set:
+    image_url: str | None = None       # public URL (may expire)
+    image_b64: str | None = None       # base64-encoded PNG/JPG
+    image_bytes: bytes | None = None   # decoded bytes (set by gateway)
+    content_type: str = "image/png"
+    revised_prompt: str | None = None  # DALL-E may rewrite the prompt
+    error_message: str | None = None
+
+
 class ModelAdapter(ABC):
     """Base class for all AI model provider adapters."""
 
@@ -85,6 +110,20 @@ class ModelAdapter(ABC):
     @abstractmethod
     async def health_check(self) -> bool:
         """Returns True if the provider is reachable and usable."""
+
+    async def generate_image(
+        self, request: ImageGenerationRequest
+    ) -> ImageGenerationResponse:
+        """
+        Generate an image from a text prompt.
+        Default: returns an error — override in adapters that support image generation.
+        """
+        return ImageGenerationResponse(
+            provider=self.provider_type,
+            model=request.model,
+            status="error",
+            error_message=f"Provider '{self.provider_type}' does not support image generation.",
+        )
 
     async def list_models(self) -> list[dict]:
         """

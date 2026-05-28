@@ -9,10 +9,11 @@ import {
   Brain, Cpu, ListChecks, BarChart2, AlertCircle,
   FileText, Lightbulb, ShieldAlert, Info, Bot,
   User, ArrowRight, Workflow, Sparkles, Shield,
+  Download, Copy, Check,
 } from "lucide-react";
 import {
-  runs, hitl,
-  type RunEvent, type Task, type TaskOutput,
+  runs, hitl, artifacts as artifactsApi,
+  type RunEvent, type Task, type TaskOutput, type RunArtifact,
   createRunStream,
 } from "@/lib/api";
 import { cn, statusColor, formatRelativeTime } from "@/lib/utils";
@@ -46,6 +47,10 @@ const EVENT_ICONS: Record<string, React.ReactNode> = {
   "review.completed":         <Shield className="h-3.5 w-3.5 text-amber-500" />,
   "synthesis.started":        <Sparkles className="h-3.5 w-3.5 text-purple-500 animate-pulse" />,
   "synthesis.completed":      <Sparkles className="h-3.5 w-3.5 text-purple-500" />,
+  "sandbox.running":          <Terminal className="h-3.5 w-3.5 text-cyan-400 animate-pulse" />,
+  "sandbox.success":          <CheckCircle2 className="h-3.5 w-3.5 text-green-400" />,
+  "sandbox.error":            <XCircle className="h-3.5 w-3.5 text-red-400" />,
+  "sandbox.debug":            <Zap className="h-3.5 w-3.5 text-amber-400 animate-pulse" />,
   "run.completed":            <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />,
   "run.failed":               <XCircle className="h-3.5 w-3.5 text-red-500" />,
   "run.paused":               <Pause className="h-3.5 w-3.5 text-amber-500" />,
@@ -92,9 +97,14 @@ const CONVO_EVENTS = new Set([
   "agent.prompt_sent",
   "supervisor.plan_ready",
   "task.assigned",
+  "task.started",
   "agent.response_received",
   "task.output_ready",
   "task.failed",
+  "sandbox.running",
+  "sandbox.success",
+  "sandbox.error",
+  "sandbox.debug",
   "review.started",
   "review.completed",
   "synthesis.started",
@@ -163,6 +173,12 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
     if (!outputs) return {};
     return outputs.reduce<Record<string, TaskOutput>>((acc, o) => { acc[o.task_id] = o; return acc; }, {});
   }, [outputs]);
+
+  const { data: runArtifacts } = useQuery({
+    queryKey: ["run-artifacts", runId],
+    queryFn: () => artifactsApi.list(runId),
+    refetchInterval: 10_000,
+  });
 
   const { data: pendingHitl } = useQuery({
     queryKey: ["run-hitl", runId],
@@ -522,7 +538,7 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
           <div className="h-full overflow-y-auto px-5 py-4">
             {/* Final Answer card — shown when supervisor synthesis is complete */}
             {run?.final_output && (
-              <FinalAnswerCard finalOutput={run.final_output} />
+              <FinalAnswerCard finalOutput={run.final_output} run={run} outputs={outputs ?? []} />
             )}
 
             {!outputs || outputs.length === 0 ? (
@@ -537,6 +553,11 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
               <div className="space-y-4 mt-4">
                 {outputs.map((out, i) => <TaskResultCard key={out.task_id} output={out} index={i + 1} />)}
               </div>
+            )}
+
+            {/* ── Artifacts (files produced by agents) ──────────────────── */}
+            {runArtifacts && runArtifacts.length > 0 && (
+              <ArtifactsPanel artifacts={runArtifacts} runId={runId} />
             )}
           </div>
         )}
@@ -928,6 +949,70 @@ function ConversationBubble({ evt, expanded, onToggle, run }: BubbleProps) {
     );
   }
 
+  // ── agent.tool_used ───────────────────────────────────────────────────────
+  if (evt.event_type === "agent.tool_used") {
+    const toolName  = (p.tool_name  as string) ?? "tool";
+    const toolArgs  = p.tool_args   as Record<string, string> | undefined;
+    const preview   = (p.result_preview as string) ?? "";
+    const agentName = (p.agent_name as string) ?? "Agent";
+    return (
+      <div className="flex gap-2.5">
+        <div className="h-7 w-7 rounded-full bg-yellow-100 border border-yellow-300 flex items-center justify-center shrink-0 mt-1">
+          <Zap className="h-3.5 w-3.5 text-yellow-600" />
+        </div>
+        <div className="flex-1 min-w-0 bg-yellow-50 border border-yellow-200 rounded-xl px-3 py-2.5">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-yellow-700">{agentName}</span>
+            <span className="text-xs text-yellow-600 bg-yellow-100 px-1.5 py-0.5 rounded font-mono">
+              {toolName}()
+            </span>
+          </div>
+          {toolArgs && Object.keys(toolArgs).length > 0 && (
+            <div className="text-xs text-yellow-800 font-mono bg-yellow-100 rounded px-2 py-1 mb-1.5 truncate">
+              {Object.entries(toolArgs).map(([k, v]) => `${k}: "${v}"`).join("  ·  ")}
+            </div>
+          )}
+          {preview && (
+            <p className="text-xs text-gray-600 line-clamp-2">{preview}</p>
+          )}
+          <span className="text-xs text-gray-400 mt-1 block">{formatRelativeTime(evt.created_at)}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Sandbox events ────────────────────────────────────────────────────────
+  if (evt.event_type.startsWith("sandbox.")) {
+    const isRunning = evt.event_type === "sandbox.running";
+    const isSuccess = evt.event_type === "sandbox.success";
+    const isError   = evt.event_type === "sandbox.error";
+    const isDebug   = evt.event_type === "sandbox.debug";
+    const files = (p?.files as string[] | undefined) ?? [];
+    const attempt = p?.attempt as number | undefined;
+
+    return (
+      <div className="flex items-center gap-2 my-1 pl-10">
+        <div className={cn(
+          "flex items-center gap-2 rounded-lg px-3 py-2 border text-xs font-mono w-full",
+          isRunning ? "bg-cyan-950/30 border-cyan-700/40 text-cyan-300" :
+          isSuccess ? "bg-green-950/30 border-green-700/40 text-green-300" :
+          isError   ? "bg-red-950/30 border-red-700/40 text-red-300" :
+          isDebug   ? "bg-amber-950/30 border-amber-700/40 text-amber-300" :
+          "bg-gray-900 border-gray-700 text-gray-300"
+        )}>
+          <Terminal className="h-3.5 w-3.5 shrink-0" />
+          <span className="flex-1">
+            {isRunning && `⚙ Running in sandbox${attempt ? ` (attempt ${attempt})` : ""}${files.length ? `: ${files.join(", ")}` : ""}…`}
+            {isSuccess && `✓ Sandbox passed${attempt ? ` (attempt ${attempt})` : ""}`}
+            {isError   && `✗ Sandbox failed${attempt ? ` (attempt ${attempt})` : ""}: ${String(p?.output_preview ?? "").slice(0, 120)}`}
+            {isDebug   && `🔧 Agent debugging error (attempt ${attempt ?? "?"})…`}
+          </span>
+          {(isRunning || isDebug) && <Loader2 className="h-3 w-3 animate-spin shrink-0" />}
+        </div>
+      </div>
+    );
+  }
+
   // ── review.started ────────────────────────────────────────────────────────
   if (evt.event_type === "review.started") {
     return (
@@ -1120,16 +1205,160 @@ function ConversationBubble({ evt, expanded, onToggle, run }: BubbleProps) {
   return null;
 }
 
+// ── Export helpers ────────────────────────────────────────────────────────────
+
+/**
+ * Build a Markdown document from the run's final output + all task outputs.
+ * This is what gets saved when the user clicks "Download".
+ */
+function buildMarkdownExport(
+  run: import("@/lib/api").Run,
+  outputs: TaskOutput[],
+): string {
+  const lines: string[] = [];
+  const created = run.created_at ? new Date(run.created_at).toLocaleString() : "—";
+  const completed = run.completed_at ? new Date(run.completed_at).toLocaleString() : "—";
+
+  lines.push(`# AgentOS Run Result`);
+  lines.push(``);
+  lines.push(`**Request:** ${run.user_request}`);
+  lines.push(`**Run ID:** ${run.id}`);
+  lines.push(`**Started:** ${created}`);
+  lines.push(`**Completed:** ${completed}`);
+  lines.push(`**Status:** ${run.status}`);
+  lines.push(``);
+
+  // ── Final Answer ──────────────────────────────────────────────────────────
+  if (run.final_output) {
+    const fo = run.final_output;
+    lines.push(`---`);
+    lines.push(``);
+    lines.push(`## Final Answer`);
+    lines.push(``);
+    if (fo.summary) lines.push(String(fo.summary));
+    const findings = (fo.findings as string[] | undefined) ?? [];
+    const recs     = (fo.recommendations as string[] | undefined) ?? [];
+    const risks    = (fo.risks as string[] | undefined) ?? [];
+    if (findings.length) {
+      lines.push(``);
+      lines.push(`### Key Findings`);
+      findings.forEach(f => lines.push(`- ${f}`));
+    }
+    if (recs.length) {
+      lines.push(``);
+      lines.push(`### Recommendations`);
+      recs.forEach(r => lines.push(`- ${r}`));
+    }
+    if (risks.length) {
+      lines.push(``);
+      lines.push(`### Risks / Caveats`);
+      risks.forEach(r => lines.push(`- ${r}`));
+    }
+    if (fo.confidence !== undefined) {
+      lines.push(``);
+      lines.push(`*Confidence: ${Math.round(Number(fo.confidence) * 100)}%*`);
+    }
+    lines.push(``);
+  }
+
+  // ── Task outputs ──────────────────────────────────────────────────────────
+  if (outputs.length > 0) {
+    lines.push(`---`);
+    lines.push(``);
+    lines.push(`## Task Results`);
+    lines.push(``);
+    outputs.forEach((out, i) => {
+      lines.push(`### ${i + 1}. ${out.task_title}`);
+      lines.push(``);
+      lines.push(`**Objective:** ${out.task_objective}`);
+      lines.push(`**Status:** ${out.task_status}`);
+      if (out.model_name_used) lines.push(`**Model:** ${out.model_name_used}`);
+      if (out.confidence !== null && out.confidence !== undefined)
+        lines.push(`**Confidence:** ${Math.round(out.confidence * 100)}%`);
+      lines.push(``);
+      if (out.output?.summary) lines.push(String(out.output.summary));
+      const oFindings = (out.output?.findings as string[] | undefined) ?? [];
+      const oRecs     = (out.output?.recommendations as string[] | undefined) ?? [];
+      if (oFindings.length) {
+        lines.push(``);
+        lines.push(`**Findings:**`);
+        oFindings.forEach(f => lines.push(`- ${f}`));
+      }
+      if (oRecs.length) {
+        lines.push(``);
+        lines.push(`**Recommendations:**`);
+        oRecs.forEach(r => lines.push(`- ${r}`));
+      }
+      lines.push(``);
+    });
+  }
+
+  // ── Raw JSON (full data) ──────────────────────────────────────────────────
+  lines.push(`---`);
+  lines.push(``);
+  lines.push(`## Raw Output (JSON)`);
+  lines.push(``);
+  lines.push("```json");
+  lines.push(JSON.stringify(run.final_output ?? {}, null, 2));
+  lines.push("```");
+
+  return lines.join("\n");
+}
+
+function triggerDownload(content: string, filename: string, mimeType = "text/markdown") {
+  const blob = new Blob([content], { type: mimeType });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement("a");
+  a.href     = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 // ── FinalAnswerCard (results tab) ────────────────────────────────────────────
 
-function FinalAnswerCard({ finalOutput }: {
+function FinalAnswerCard({ finalOutput, run, outputs }: {
   finalOutput: NonNullable<import("@/lib/api").Run["final_output"]>;
+  run: import("@/lib/api").Run;
+  outputs: TaskOutput[];
 }) {
   const [expanded, setExpanded] = useState(false);
-  const findings = (finalOutput.findings as string[] | undefined) ?? [];
+  const [copied, setCopied]     = useState(false);
+  const findings       = (finalOutput.findings as string[] | undefined) ?? [];
   const recommendations = (finalOutput.recommendations as string[] | undefined) ?? [];
-  const risks = (finalOutput.risks as string[] | undefined) ?? [];
-  const confidence = finalOutput.confidence as number | undefined;
+  const risks          = (finalOutput.risks as string[] | undefined) ?? [];
+  const confidence     = finalOutput.confidence as number | undefined;
+
+  const handleCopy = async () => {
+    const text = [
+      finalOutput.summary,
+      findings.length      ? "\nFindings:\n" + findings.map(f => `• ${f}`).join("\n") : "",
+      recommendations.length ? "\nRecommendations:\n" + recommendations.map(r => `• ${r}`).join("\n") : "",
+      risks.length         ? "\nRisks:\n" + risks.map(r => `• ${r}`).join("\n") : "",
+    ].filter(Boolean).join("\n");
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDownload = () => {
+    const md = buildMarkdownExport(run, outputs);
+    const slug = run.user_request.slice(0, 40).replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+    triggerDownload(md, `agentos-result-${slug}.md`);
+  };
+
+  const handleDownloadJSON = () => {
+    const payload = {
+      run_id:       run.id,
+      user_request: run.user_request,
+      status:       run.status,
+      created_at:   run.created_at,
+      completed_at: run.completed_at,
+      final_output: run.final_output,
+      task_outputs: outputs,
+    };
+    triggerDownload(JSON.stringify(payload, null, 2), `agentos-result-${run.id.slice(0, 8)}.json`, "application/json");
+  };
 
   return (
     <div className="border border-purple-300 bg-gradient-to-b from-purple-50 to-white rounded-2xl overflow-hidden shadow-sm">
@@ -1144,6 +1373,35 @@ function FinalAnswerCard({ finalOutput }: {
             "bg-red-200 text-red-800"
           )}>{Math.round(confidence * 100)}% confidence</span>
         )}
+        {/* Action buttons */}
+        <div className="flex items-center gap-1 ml-2">
+          <button
+            type="button"
+            onClick={handleCopy}
+            title="Copy final answer to clipboard"
+            className="p-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-white transition"
+          >
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownload}
+            title="Download as Markdown (.md)"
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-white text-xs transition"
+          >
+            <Download className="h-3.5 w-3.5" />
+            .md
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadJSON}
+            title="Download raw data as JSON"
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-white text-xs transition"
+          >
+            <Download className="h-3.5 w-3.5" />
+            .json
+          </button>
+        </div>
       </div>
 
       {/* Summary */}
@@ -1220,6 +1478,74 @@ function FinalAnswerCard({ finalOutput }: {
             )}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ── ArtifactsPanel ───────────────────────────────────────────────────────────
+
+function fileIcon(contentType: string): string {
+  if (contentType.startsWith("image/")) return "🖼";
+  if (contentType === "application/json") return "{}";
+  if (contentType.includes("javascript") || contentType.includes("typescript")) return "⚡";
+  if (contentType === "text/html") return "🌐";
+  if (contentType === "text/css") return "🎨";
+  if (contentType.includes("python")) return "🐍";
+  if (contentType === "text/markdown") return "📝";
+  if (contentType === "application/zip") return "📦";
+  return "📄";
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ArtifactsPanel({ artifacts, runId }: { artifacts: RunArtifact[]; runId: string }) {
+  const zipUrl = artifactsApi.zipUrl(runId);
+
+  return (
+    <div className="mt-6 border border-blue-200 bg-blue-50/40 rounded-2xl overflow-hidden">
+      {/* Header */}
+      <div className="flex items-center gap-2.5 px-4 py-3 bg-blue-600">
+        <FileText className="h-4 w-4 text-blue-100 shrink-0" />
+        <span className="text-sm font-semibold text-white flex-1">
+          Generated Files ({artifacts.length})
+        </span>
+        <a
+          href={zipUrl}
+          download
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500 hover:bg-blue-400 text-white text-xs rounded-lg transition"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Download all (.zip)
+        </a>
+      </div>
+
+      {/* File list */}
+      <div className="divide-y divide-blue-100">
+        {artifacts.map((art) => (
+          <div key={art.id} className="flex items-center gap-3 px-4 py-3">
+            <span className="text-lg shrink-0 w-6 text-center">{fileIcon(art.content_type)}</span>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-gray-900 truncate">{art.filename}</p>
+              {art.description && (
+                <p className="text-xs text-gray-500 truncate">{art.description}</p>
+              )}
+              <p className="text-xs text-gray-400">{art.content_type} · {formatBytes(art.size_bytes)}</p>
+            </div>
+            <a
+              href={artifactsApi.contentUrl(art.id)}
+              download={art.filename}
+              className="flex items-center gap-1 px-2.5 py-1.5 border border-blue-200 text-blue-600 hover:bg-blue-100 text-xs rounded-lg transition shrink-0"
+            >
+              <Download className="h-3 w-3" />
+              Download
+            </a>
+          </div>
+        ))}
       </div>
     </div>
   );

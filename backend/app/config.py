@@ -48,9 +48,13 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
 
+    # ─── Tool API Keys ───────────────────────────────────────────────────────
+    # Optional — tools fall back to free alternatives when not set.
+    TAVILY_API_KEY: str | None = None   # web_search: Tavily (better quality than DDG)
+
     # ─── Object Storage ─────────────────────────────────────────────────────
     STORAGE_BACKEND: Literal["local", "s3", "azure"] = "local"
-    STORAGE_LOCAL_PATH: str = "/tmp/agentos-storage"
+    STORAGE_LOCAL_PATH: str = "/tmp/agentos-storage"   # bind-mounted from host in docker-compose
     AWS_BUCKET: str | None = None
     AWS_REGION: str | None = None
     AZURE_CONTAINER: str | None = None

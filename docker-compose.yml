@@ -47,6 +47,8 @@ services:
         condition: service_healthy
     volumes:
       - ./backend:/app
+      - /var/run/docker.sock:/var/run/docker.sock   # sandbox: spawn execution containers
+      - /tmp/agentos-storage:/tmp/agentos-storage   # shared artifact storage
     command: sh /app/scripts/start.sh
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -67,6 +69,8 @@ services:
     command: celery -A app.workers.celery_app worker -Q runs -c 4 --loglevel=info
     volumes:
       - ./backend:/app
+      - /var/run/docker.sock:/var/run/docker.sock   # sandbox: spawn execution containers
+      - /tmp/agentos-storage:/tmp/agentos-storage   # shared artifact storage
     healthcheck:
       disable: true
 
