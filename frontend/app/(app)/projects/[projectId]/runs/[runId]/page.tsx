@@ -2,17 +2,20 @@
 
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Clock, GitBranch, XCircle } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Clock, GitBranch, XCircle, RefreshCw } from "lucide-react";
 import { runs } from "@/lib/api";
 import { cn, statusColor, formatDate, formatRelativeTime } from "@/lib/utils";
 import { RunConsole } from "@/components/runs/RunConsole";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+const MAX_RETRIES = 3;
+
 export default function RunDetailPage() {
   const { projectId, runId } = useParams<{ projectId: string; runId: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [dismissed, setDismissed] = useState(false);
 
   const { data: run } = useQuery({
@@ -25,6 +28,15 @@ export default function RunDetailPage() {
     queryKey: ["run-tasks", runId],
     queryFn: () => runs.tasks(runId),
     refetchInterval: 10_000,
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: () => runs.retry(runId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["run", runId] });
+      queryClient.invalidateQueries({ queryKey: ["run-tasks", runId] });
+      setDismissed(false);
+    },
   });
 
   if (!run) {
@@ -59,6 +71,19 @@ export default function RunDetailPage() {
                   <XCircle className="h-3.5 w-3.5" />
                   Run stopped
                 </span>
+              )}
+              {run.status === "failed" && run.retry_count < MAX_RETRIES && (
+                <button
+                  onClick={() => retryMutation.mutate()}
+                  disabled={retryMutation.isPending}
+                  className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", retryMutation.isPending && "animate-spin")} />
+                  {retryMutation.isPending ? "Retrying…" : `Retry${run.retry_count > 0 ? ` (${run.retry_count}/${MAX_RETRIES})` : ""}`}
+                </button>
+              )}
+              {run.status === "failed" && run.retry_count >= MAX_RETRIES && (
+                <span className="text-xs text-gray-400">Max retries reached</span>
               )}
             </div>
             <div className="flex items-center gap-4 text-xs text-gray-400 mt-1">

@@ -37,6 +37,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: agentos-backend
+    user: root
     env_file: ./backend/.env
     ports:
       - "8000:8000"
@@ -62,6 +63,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: agentos-worker-runs
+    user: root
     env_file: ./backend/.env
     depends_on:
       - postgres
@@ -80,6 +82,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: agentos-worker-ops
+    user: root
     env_file: ./backend/.env
     depends_on:
       - postgres
@@ -96,6 +99,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: agentos-beat
+    user: root
     env_file: ./backend/.env
     depends_on:
       - postgres
@@ -106,11 +110,11 @@ services:
     healthcheck:
       disable: true
 
-  # ── Frontend ───────────────────────────────────────────────────────────────
+  # ── Frontend (dev — hot reload) ────────────────────────────────────────────
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.dev
     container_name: agentos-frontend
     ports:
       - "3000:3000"
@@ -118,7 +122,12 @@ services:
       - backend
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
+      WATCHPACK_POLLING: "true"   # required for hot reload on Docker volume mounts
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules   # named volume keeps deps across restarts
 
 volumes:
   postgres_data:
   redis_data:
+  frontend_node_modules:

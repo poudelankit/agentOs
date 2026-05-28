@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Bot, Play, Users, Database, Zap, CheckCircle, Activity, ArrowLeft, Bell, Trash2,
-  Paperclip, X, FileText, Image as ImageIcon, FileType,
+  Paperclip, X, FileText, Image as ImageIcon, FileType, RefreshCw,
 } from "lucide-react";
 import { projects, runs, agents, decisions as decisionsApi, hitl, uploads, type Upload, type AttachmentRef } from "@/lib/api";
 import { cn, statusColor, formatRelativeTime } from "@/lib/utils";
@@ -105,6 +105,15 @@ export default function ProjectPage() {
       const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       toast.error(msg ?? "Failed to start run");
     },
+  });
+
+  const retryRun = useMutation({
+    mutationFn: (runId: string) => runs.retry(runId),
+    onSuccess: (run) => {
+      qc.invalidateQueries({ queryKey: ["runs", projectId] });
+      router.push(`/projects/${projectId}/runs/${run.id}`);
+    },
+    onError: () => toast.error("Failed to retry run"),
   });
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -286,19 +295,14 @@ export default function ProjectPage() {
             <div className="md:col-span-3">
               <h2 className="font-semibold mb-3">Recent runs</h2>
               {(projectRuns?.slice(0, 5) ?? []).map((run) => (
-                <Link
+                <RunRow
                   key={run.id}
-                  href={`/projects/${projectId}/runs/${run.id}`}
-                  className="flex items-center justify-between bg-white border rounded-xl px-5 py-3 mb-2 hover:border-blue-200 transition group"
-                >
-                  <div>
-                    <p className="text-sm font-medium line-clamp-1">{run.user_request}</p>
-                    <p className="text-xs text-gray-400 mt-0.5">{formatRelativeTime(run.created_at)}</p>
-                  </div>
-                  <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(run.status))}>
-                    {run.status}
-                  </span>
-                </Link>
+                  run={run}
+                  projectId={projectId}
+                  onRetry={() => retryRun.mutate(run.id)}
+                  retrying={retryRun.isPending && retryRun.variables === run.id}
+                  compact
+                />
               ))}
             </div>
           </div>
@@ -315,22 +319,13 @@ export default function ProjectPage() {
               </div>
             ) : (
               (projectRuns ?? []).map((run) => (
-                <Link
+                <RunRow
                   key={run.id}
-                  href={`/projects/${projectId}/runs/${run.id}`}
-                  className="flex items-center justify-between bg-white border rounded-xl px-6 py-4 hover:border-blue-200 hover:shadow-sm transition group"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-sm line-clamp-1">{run.user_request}</p>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-gray-400">
-                      <span>{formatRelativeTime(run.created_at)}</span>
-                      {run.current_phase && <span>Phase: {run.current_phase}</span>}
-                    </div>
-                  </div>
-                  <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium ml-4", statusColor(run.status))}>
-                    {run.status}
-                  </span>
-                </Link>
+                  run={run}
+                  projectId={projectId}
+                  onRetry={() => retryRun.mutate(run.id)}
+                  retrying={retryRun.isPending && retryRun.variables === run.id}
+                />
               ))
             )}
           </div>
@@ -566,6 +561,64 @@ function TeamTab({ projectId }: { projectId: string }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const MAX_RETRIES = 3;
+
+function RunRow({
+  run,
+  projectId,
+  onRetry,
+  retrying,
+  compact = false,
+}: {
+  run: { id: string; user_request: string; status: string; current_phase: string | null; created_at: string; retry_count: number };
+  projectId: string;
+  onRetry: () => void;
+  retrying: boolean;
+  compact?: boolean;
+}) {
+  const isFailed = run.status === "failed";
+  const canRetry = isFailed && run.retry_count < MAX_RETRIES;
+
+  return (
+    <div className={cn(
+      "flex items-center justify-between bg-white border rounded-xl transition group mb-2",
+      compact ? "px-5 py-3" : "px-6 py-4",
+      !isFailed && "hover:border-blue-200 hover:shadow-sm",
+      isFailed && "border-red-100",
+    )}>
+      <Link
+        href={`/projects/${projectId}/runs/${run.id}`}
+        className="flex-1 min-w-0"
+      >
+        <p className={cn("font-medium line-clamp-1", compact ? "text-sm" : "text-sm")}>{run.user_request}</p>
+        <div className="flex items-center gap-3 mt-1 text-xs text-gray-400">
+          <span>{formatRelativeTime(run.created_at)}</span>
+          {!compact && run.current_phase && <span>Phase: {run.current_phase}</span>}
+        </div>
+      </Link>
+      <div className="flex items-center gap-2 ml-4 flex-shrink-0">
+        <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", statusColor(run.status))}>
+          {run.status}
+        </span>
+        {canRetry && (
+          <button
+            onClick={(e) => { e.preventDefault(); onRetry(); }}
+            disabled={retrying}
+            className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50 transition"
+            title={`Retry run (attempt ${run.retry_count + 1}/${MAX_RETRIES})`}
+          >
+            <RefreshCw className={cn("h-3 w-3", retrying && "animate-spin")} />
+            Retry
+          </button>
+        )}
+        {isFailed && !canRetry && (
+          <span className="text-xs text-gray-400">Max retries</span>
+        )}
+      </div>
     </div>
   );
 }

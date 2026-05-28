@@ -29,6 +29,7 @@ class Run(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     final_output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
+    retry_count: Mapped[int] = mapped_column(nullable=False, default=0)
 
     # Relationships
     project: Mapped["Project"] = relationship("Project", back_populates="runs")

@@ -59,6 +59,7 @@ class RunResponse(BaseModel):
     current_phase: str | None
     error_message: str | None = None
     final_output: dict | None = None
+    retry_count: int = 0
     created_at: datetime
     completed_at: datetime | None
 
@@ -234,6 +235,59 @@ async def cancel_run(
         event_type="run.cancelled", actor_type="human_user", actor_id=str(current_user.id),
     )
     await sse_manager.close_run_stream(str(run.id))
+    return run
+
+
+MAX_RUN_RETRIES = 3
+
+
+@router.post("/api/runs/{run_id}/retry", response_model=RunResponse)
+async def retry_run(
+    run_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _get_run_or_404(run_id, db)
+    if run.status != "failed":
+        raise HTTPException(status_code=400, detail="Only failed runs can be retried")
+    if run.retry_count >= MAX_RUN_RETRIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Maximum of {MAX_RUN_RETRIES} retries reached for this run",
+        )
+
+    # Reset failed/running tasks back to assigned so the worker re-executes them
+    tasks_result = await db.execute(
+        select(Task).where(
+            Task.run_id == run_id,
+            Task.status.in_(["rejected", "running", "failed"]),
+        )
+    )
+    for task in tasks_result.scalars().all():
+        task.status = "assigned"
+        task.completed_at = None
+
+    run.status = "created"
+    run.retry_count = (run.retry_count or 0) + 1
+    run.error_message = None
+    run.completed_at = None
+    run.current_phase = None
+
+    await run_event_store.append_event(
+        db=db,
+        project_id=run.project_id,
+        run_id=run.id,
+        event_type="run.retry_scheduled",
+        actor_type="human_user",
+        actor_id=str(current_user.id),
+        payload={
+            "retry_count": run.retry_count,
+            "message": f"Run retry #{run.retry_count} scheduled",
+        },
+    )
+    await db.commit()
+    background_tasks.add_task(_enqueue_run, str(run.id))
     return run
 
 
@@ -500,8 +554,8 @@ async def get_artifact_content(
 
     return FileResponse(
         path=str(file_path),
-        filename=artifact.filename,
         media_type=artifact.content_type,
+        headers={"Content-Disposition": f'inline; filename="{artifact.filename}"'},
     )
 
 

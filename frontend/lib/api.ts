@@ -114,6 +114,7 @@ export interface Run {
     confidence?: number;
     [key: string]: unknown;
   } | null;
+  retry_count: number;
   created_at: string;
   completed_at: string | null;
 }
@@ -315,6 +316,7 @@ export const runs = {
   pause: (id: string) => api.post<Run>(`/api/runs/${id}/pause`).then((r) => r.data),
   resume: (id: string) => api.post<Run>(`/api/runs/${id}/resume`).then((r) => r.data),
   cancel: (id: string) => api.post<Run>(`/api/runs/${id}/cancel`).then((r) => r.data),
+  retry: (id: string) => api.post<Run>(`/api/runs/${id}/retry`).then((r) => r.data),
   interrupt: (id: string, data: { message: string; interrupt_type?: string }) =>
     api.post(`/api/runs/${id}/interrupt`, data).then((r) => r.data),
   tasks: (id: string) => api.get<Task[]>(`/api/runs/${id}/tasks`).then((r) => r.data),

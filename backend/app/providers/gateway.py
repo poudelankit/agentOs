@@ -105,7 +105,7 @@ class ProviderGateway:
         max_attempts = retry_policy.get("max_attempts", 3)
         initial_backoff_ms = retry_policy.get("initial_backoff_ms", 500)
         backoff_mult = retry_policy.get("backoff_multiplier", 2.0)
-        timeout_ms = retry_policy.get("timeout_ms", 30000)
+        timeout_ms = retry_policy.get("timeout_ms", 120000)
 
         adapter = provider_registry.get_adapter(provider)
         attempt_number = 0

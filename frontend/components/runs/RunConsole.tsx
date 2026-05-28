@@ -555,6 +555,11 @@ export function RunConsole({ runId, onClose }: RunConsoleProps) {
               </div>
             )}
 
+            {/* ── HTML Preview (auto-rendered for HTML artifacts) ────────── */}
+            {runArtifacts && runArtifacts.some(isHtmlArtifact) && (
+              <HtmlPreviewSection artifacts={runArtifacts} />
+            )}
+
             {/* ── Artifacts (files produced by agents) ──────────────────── */}
             {runArtifacts && runArtifacts.length > 0 && (
               <ArtifactsPanel artifacts={runArtifacts} runId={runId} />
@@ -1479,6 +1484,63 @@ function FinalAnswerCard({ finalOutput, run, outputs }: {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// ── Artifact helpers ──────────────────────────────────────────────────────────
+
+const isHtmlArtifact = (art: RunArtifact) =>
+  art.content_type === "text/html" || art.filename.endsWith(".html");
+
+// ── HtmlPreviewSection ────────────────────────────────────────────────────────
+
+function HtmlPreviewSection({ artifacts }: { artifacts: RunArtifact[] }) {
+  const htmlArtifacts = artifacts.filter(isHtmlArtifact);
+  const [activeId, setActiveId] = useState<string | null>(htmlArtifacts[0]?.id ?? null);
+
+  if (!htmlArtifacts.length) return null;
+
+  const active = htmlArtifacts.find((a) => a.id === activeId) ?? htmlArtifacts[0];
+
+  return (
+    <div className="mb-4 border border-emerald-200 rounded-2xl overflow-hidden shadow-sm">
+      {/* Tab bar */}
+      <div className="flex items-center gap-1 px-3 py-2 bg-emerald-600 overflow-x-auto">
+        <span className="text-white text-sm font-semibold mr-2 shrink-0">🌐 HTML Preview</span>
+        {htmlArtifacts.map((art) => (
+          <button
+            key={art.id}
+            onClick={() => setActiveId(art.id)}
+            className={cn(
+              "px-3 py-1 text-xs rounded-lg transition whitespace-nowrap shrink-0",
+              activeId === art.id
+                ? "bg-white text-emerald-700 font-semibold"
+                : "text-emerald-100 hover:bg-emerald-500"
+            )}
+          >
+            {art.filename}
+          </button>
+        ))}
+        <div className="flex-1" />
+        <a
+          href={artifactsApi.contentUrl(active.id)}
+          download={active.filename}
+          className="flex items-center gap-1 px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-white text-xs rounded-lg transition shrink-0 ml-2"
+        >
+          <Download className="h-3 w-3" />
+          Download
+        </a>
+      </div>
+      {/* Rendered preview */}
+      <iframe
+        key={activeId}
+        src={artifactsApi.contentUrl(active.id)}
+        sandbox="allow-scripts"
+        className="w-full bg-white block"
+        style={{ height: 520 }}
+        title={active.filename}
+      />
     </div>
   );
 }

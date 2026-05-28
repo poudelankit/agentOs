@@ -124,12 +124,6 @@ async def _execute_run(run_id: uuid.UUID):
             return
 
         try:
-            # ── 1. Planning ───────────────────────────────────────────────────
-            run.status = "planning"
-            run.current_phase = "planning"
-            await db.flush()
-            await broadcast(str(run_id), "run.phase_changed", {"phase": "planning"})
-
             supervisor = await _get_agent(db, run.project_id, "super")
             if not supervisor:
                 raise ValueError("No supervisor agent found for project")
@@ -144,145 +138,231 @@ async def _execute_run(run_id: uuid.UUID):
                 ).scalars().all()
             ]
 
-            await append_event(
-                db=db, project_id=run.project_id, run_id=run.id,
-                event_type="supervisor.planning",
-                actor_type="agent", actor_id=str(supervisor.id),
-                payload={
-                    "agent_name": supervisor.name,
-                    "user_request": run.user_request[:400],
-                    "message": f"{supervisor.name} is creating an execution plan…",
-                },
-            )
-
-            planning_task = Task(
-                project_id=run.project_id, run_id=run.id,
-                title="Create execution plan",
-                objective=(
-                    f"Create a task plan for this request:\n\n{run.user_request}\n\n"
-                    "Return a JSON object with a 'tasks' array. Each task:\n"
-                    "  - title: short name\n"
-                    "  - objective: what the agent should produce (be specific and detailed)\n"
-                    "  - priority: high | medium | low\n"
-                    "  - suggested_agent_role: worker | reviewer | super\n"
-                    "  - type: 'image_generation' ONLY if this task must call the image API\n"
-                    "    (set this for: generate/create image, picture, photo, artwork, illustration)\n"
-                    "  - acceptance_criteria: list of strings\n"
-                    "  - constraints: list of strings\n\n"
-                    "Rules:\n"
-                    "- One focused deliverable per task\n"
-                    "- For software: break into logical components (each agent writes complete files)\n"
-                    "- For image requests: one task per image, type='image_generation', "
-                    "objective = the complete image prompt\n"
-                    "- Do NOT add unnecessary analysis/planning sub-tasks"
-                ),
-                status="running", priority="high",
-                acceptance_criteria=["Return JSON task plan"],
-            )
-            db.add(planning_task)
-            await db.flush()
-
-            plan_result = await agent_runner.execute_task(
-                task=planning_task, agent=supervisor, db=db,
-                official_decisions=decisions,
-                project_goal=proj.goal or run.user_request,
-                run_id=run.id,
-                on_event=_make_emitter(db, run.project_id, run.id, str(supervisor.id), planning_task.id),
-            )
-            planning_task.status = "approved"
-
-            plan_data = plan_result["output"]
-            raw_plan = plan_data.get("raw_content", "")
-            task_plans = _extract_task_plans(raw_plan) or []
-
-            if not task_plans:
-                # Supervisor returned no parseable plan — create one default task
-                task_plans = [{
-                    "title": "Execute request",
-                    "objective": run.user_request,
-                    "priority": "high",
-                    "suggested_agent_role": "worker",
-                    "acceptance_criteria": ["Complete the user's request"],
-                    "constraints": [],
-                }]
-
-            await append_event(
-                db=db, project_id=run.project_id, run_id=run.id,
-                event_type="supervisor.plan_ready",
-                actor_type="agent", actor_id=str(supervisor.id),
-                payload={
-                    "agent_name": supervisor.name,
-                    "task_count": len(task_plans),
-                    "tasks": [
-                        {
-                            "title": str(tp.get("title", ""))[:100],
-                            "type": tp.get("type", "text"),
-                            "priority": tp.get("priority", "medium"),
-                        }
-                        for tp in task_plans[:10]
-                    ],
-                    "message": f"{supervisor.name} created plan: {len(task_plans)} task(s)",
-                },
-            )
-
-            # ── 2. Task assignment ────────────────────────────────────────────
-            run.status = "task_assignment"
-            run.current_phase = "task_assignment"
-            await db.flush()
-
             tasks: list[tuple[Task, Agent | None]] = []
-            for i, tp in enumerate(task_plans[:20]):
-                if isinstance(tp, str):
-                    tp = {"title": tp, "objective": tp}
+            accumulated: list[dict] = []
 
-                task_type = tp.get("type", "")
-                agent = await _get_agent(db, run.project_id, tp.get("suggested_agent_role", "worker"))
+            # ── Detect retry: planning_done means tasks already exist in DB ────
+            is_retry = run.state_snapshot.get("planning_done", False)
 
-                # Preserve type in input_context so the runner can detect image tasks
-                ctx = {"type": task_type} if task_type else None
+            if is_retry:
+                # ── RETRY PATH: skip planning, resume from failed tasks ───────
+                run.status = "agent_execution"
+                run.current_phase = "agent_execution"
+                await db.flush()
+                await broadcast(str(run_id), "run.phase_changed", {"phase": "agent_execution"})
 
-                task = Task(
-                    project_id=run.project_id, run_id=run.id,
-                    title=str(tp.get("title", f"Task {i+1}"))[:512],
-                    objective=str(tp.get("objective", tp.get("title", ""))),
-                    assigned_agent_id=agent.id if agent else None,
-                    status="assigned" if agent else "pending",
-                    priority=tp.get("priority", "medium"),
-                    sequence_order=i,
-                    constraints=tp.get("constraints") or [],
-                    acceptance_criteria=tp.get("acceptance_criteria") or [],
-                    input_context=ctx,
+                worker_task_ids = [
+                    uuid.UUID(t) for t in run.state_snapshot.get("worker_task_ids", [])
+                ]
+                existing_result = await db.execute(
+                    select(Task)
+                    .where(Task.id.in_(worker_task_ids))
+                    .order_by(Task.sequence_order)
                 )
-                db.add(task)
-                tasks.append((task, agent))
+                for task in existing_result.scalars().all():
+                    agent = None
+                    if task.assigned_agent_id:
+                        r = await db.execute(
+                            select(Agent)
+                            .where(Agent.id == task.assigned_agent_id)
+                            .options(selectinload(Agent.model))
+                        )
+                        agent = r.scalar_one_or_none()
+                    tasks.append((task, agent))
 
-            await db.flush()
+                # Collect outputs from already-completed tasks for context
+                from app.models.agent_output import AgentOutput
+                for task, _ in tasks:
+                    if task.status == "output_ready":
+                        out_result = await db.execute(
+                            select(AgentOutput)
+                            .where(
+                                AgentOutput.task_id == task.id,
+                                AgentOutput.status != "superseded",
+                            )
+                            .order_by(AgentOutput.created_at.desc())
+                            .limit(1)
+                        )
+                        output = out_result.scalar_one_or_none()
+                        if output:
+                            out = output.output or {}
+                            accumulated.append({
+                                "task_id": str(task.id),
+                                "title": task.title,
+                                "summary": str(out.get("raw_content") or out.get("summary", ""))[:800],
+                                "files_written": out.get("files_written", []),
+                                "model": output.model_name_used or "unknown",
+                            })
 
-            for task, agent in tasks:
+                pending = sum(1 for t, _ in tasks if t.status != "output_ready")
                 await append_event(
                     db=db, project_id=run.project_id, run_id=run.id,
-                    event_type="task.assigned",
+                    event_type="run.retry_started",
                     actor_type="service", actor_id="orchestrator",
                     payload={
-                        "task_id": str(task.id),
-                        "task_title": task.title,
-                        "task_type": (task.input_context or {}).get("type", "text"),
-                        "agent_name": agent.name if agent else "unassigned",
-                        "priority": task.priority,
-                        "message": f"'{task.title}' → {agent.name if agent else 'unassigned'}",
+                        "retry_count": run.retry_count,
+                        "total_tasks": len(tasks),
+                        "already_done": len(accumulated),
+                        "pending": pending,
+                        "message": (
+                            f"Retry #{run.retry_count} — resuming from task "
+                            f"{len(accumulated) + 1}/{len(tasks)}"
+                        ),
                     },
-                    task_id=task.id,
                 )
 
-            # ── 3. Agent execution ────────────────────────────────────────────
-            run.status = "agent_execution"
-            run.current_phase = "agent_execution"
-            await db.flush()
-            await broadcast(str(run_id), "run.phase_changed", {"phase": "agent_execution"})
+            else:
+                # ── FRESH RUN: planning + task assignment ─────────────────────
+                run.status = "planning"
+                run.current_phase = "planning"
+                await db.flush()
+                await broadcast(str(run_id), "run.phase_changed", {"phase": "planning"})
 
-            accumulated: list[dict] = []  # passed as context to each subsequent worker
+                await append_event(
+                    db=db, project_id=run.project_id, run_id=run.id,
+                    event_type="supervisor.planning",
+                    actor_type="agent", actor_id=str(supervisor.id),
+                    payload={
+                        "agent_name": supervisor.name,
+                        "user_request": run.user_request[:400],
+                        "message": f"{supervisor.name} is creating an execution plan…",
+                    },
+                )
+
+                planning_task = Task(
+                    project_id=run.project_id, run_id=run.id,
+                    title="Create execution plan",
+                    objective=(
+                        f"Create a task plan for this request:\n\n{run.user_request}\n\n"
+                        "Return a JSON object with a 'tasks' array. Each task:\n"
+                        "  - title: short name\n"
+                        "  - objective: what the agent should produce (be specific and detailed)\n"
+                        "  - priority: high | medium | low\n"
+                        "  - suggested_agent_role: worker | reviewer | super\n"
+                        "  - type: 'image_generation' ONLY if this task must call the image API\n"
+                        "    (set this for: generate/create image, picture, photo, artwork, illustration)\n"
+                        "  - acceptance_criteria: list of strings\n"
+                        "  - constraints: list of strings\n\n"
+                        "Rules:\n"
+                        "- One focused deliverable per task\n"
+                        "- For software: break into logical components (each agent writes complete files)\n"
+                        "- For image requests: one task per image, type='image_generation', "
+                        "objective = the complete image prompt\n"
+                        "- Do NOT add unnecessary analysis/planning sub-tasks"
+                    ),
+                    status="running", priority="high",
+                    acceptance_criteria=["Return JSON task plan"],
+                )
+                db.add(planning_task)
+                await db.flush()
+
+                plan_result = await agent_runner.execute_task(
+                    task=planning_task, agent=supervisor, db=db,
+                    official_decisions=decisions,
+                    project_goal=proj.goal or run.user_request,
+                    run_id=run.id,
+                    on_event=_make_emitter(db, run.project_id, run.id, str(supervisor.id), planning_task.id),
+                )
+                planning_task.status = "approved"
+
+                plan_data = plan_result["output"]
+                raw_plan = plan_data.get("raw_content", "")
+                task_plans = _extract_task_plans(raw_plan) or []
+
+                if not task_plans:
+                    task_plans = [{
+                        "title": "Execute request",
+                        "objective": run.user_request,
+                        "priority": "high",
+                        "suggested_agent_role": "worker",
+                        "acceptance_criteria": ["Complete the user's request"],
+                        "constraints": [],
+                    }]
+
+                await append_event(
+                    db=db, project_id=run.project_id, run_id=run.id,
+                    event_type="supervisor.plan_ready",
+                    actor_type="agent", actor_id=str(supervisor.id),
+                    payload={
+                        "agent_name": supervisor.name,
+                        "task_count": len(task_plans),
+                        "tasks": [
+                            {
+                                "title": str(tp.get("title", ""))[:100],
+                                "type": tp.get("type", "text"),
+                                "priority": tp.get("priority", "medium"),
+                            }
+                            for tp in task_plans[:10]
+                        ],
+                        "message": f"{supervisor.name} created plan: {len(task_plans)} task(s)",
+                    },
+                )
+
+                # ── Task assignment ───────────────────────────────────────────
+                run.status = "task_assignment"
+                run.current_phase = "task_assignment"
+                await db.flush()
+
+                for i, tp in enumerate(task_plans[:20]):
+                    if isinstance(tp, str):
+                        tp = {"title": tp, "objective": tp}
+
+                    task_type = tp.get("type", "")
+                    agent = await _get_agent(db, run.project_id, tp.get("suggested_agent_role", "worker"))
+                    ctx = {"type": task_type} if task_type else None
+
+                    task = Task(
+                        project_id=run.project_id, run_id=run.id,
+                        title=str(tp.get("title", f"Task {i+1}"))[:512],
+                        objective=str(tp.get("objective", tp.get("title", ""))),
+                        assigned_agent_id=agent.id if agent else None,
+                        status="assigned" if agent else "pending",
+                        priority=tp.get("priority", "medium"),
+                        sequence_order=i,
+                        constraints=tp.get("constraints") or [],
+                        acceptance_criteria=tp.get("acceptance_criteria") or [],
+                        input_context=ctx,
+                    )
+                    db.add(task)
+                    tasks.append((task, agent))
+
+                await db.flush()
+
+                for task, agent in tasks:
+                    await append_event(
+                        db=db, project_id=run.project_id, run_id=run.id,
+                        event_type="task.assigned",
+                        actor_type="service", actor_id="orchestrator",
+                        payload={
+                            "task_id": str(task.id),
+                            "task_title": task.title,
+                            "task_type": (task.input_context or {}).get("type", "text"),
+                            "agent_name": agent.name if agent else "unassigned",
+                            "priority": task.priority,
+                            "message": f"'{task.title}' → {agent.name if agent else 'unassigned'}",
+                        },
+                        task_id=task.id,
+                    )
+
+                # Persist worker task IDs so retries can skip planning
+                run.state_snapshot = {
+                    **run.state_snapshot,
+                    "planning_done": True,
+                    "worker_task_ids": [str(task.id) for task, _ in tasks],
+                }
+                await db.flush()
+
+                # ── 3. Agent execution ────────────────────────────────────────
+                run.status = "agent_execution"
+                run.current_phase = "agent_execution"
+                await db.flush()
+                await broadcast(str(run_id), "run.phase_changed", {"phase": "agent_execution"})
 
             for task, agent in tasks:
+                # Skip tasks already completed on a previous attempt
+                if task.status == "output_ready":
+                    continue
+
                 await db.refresh(run)
                 if run.status in ("paused_by_human", "cancelled"):
                     logger.info("Run %s stopped during execution", run_id)

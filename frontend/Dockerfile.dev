@@ -1,0 +1,7 @@
+FROM node:20-alpine
+WORKDIR /app
+EXPOSE 3000
+ENV NODE_ENV=development
+# Install deps at container start so node_modules lives in the named volume.
+# npm install is fast on subsequent starts when package.json hasn't changed.
+CMD ["sh", "-c", "npm install --legacy-peer-deps && exec npm run dev"]

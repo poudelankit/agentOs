@@ -67,7 +67,7 @@ class OpenAIAdapter(ModelAdapter):
             self._client = openai.AsyncOpenAI(
                 api_key=api_key,
                 base_url=effective_base,
-                http_client=httpx.AsyncClient(timeout=60.0),
+                http_client=httpx.AsyncClient(timeout=120.0),
             )
         except ImportError as exc:
             raise RuntimeError("openai package not installed") from exc
